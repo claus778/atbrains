@@ -69,6 +69,9 @@ class HermesAdapterTest(unittest.TestCase):
                 if self.path == "/v1/handoff":
                     self._send(200, {"ok": True, "saved": {"id": 100}})
                     return
+                if self.path == "/v1/memory/recent":
+                    self._send(200, {"ok": True, "hot": [{"id": 1, "content": "热点"}], "turns": [{"user": "u", "assistant": "a"}]})
+                    return
                 self._send(200, {"ok": True})
 
             def _send(self, code: int, obj: dict):
@@ -110,6 +113,11 @@ class HermesAdapterTest(unittest.TestCase):
                 self.assertTrue(r_ctx["ok"])
                 r_ho = json.loads(prov.handle_tool_call("atbrains_handoff", {"note": "接力"}))
                 self.assertTrue(r_ho["ok"])
+                # atbrains_recent 默认 what=memories，与服务端 tools_registry 一致
+                r_rec_def = json.loads(prov.handle_tool_call("atbrains_recent", {}))
+                self.assertIn("recent_memories", r_rec_def)
+                r_rec_turns = json.loads(prov.handle_tool_call("atbrains_recent", {"what": "turns"}))
+                self.assertIn("recent_turns", r_rec_turns)
 
                 paths = [p for p, _, _, _ in seen]
                 self.assertIn("/v1/memory/recall", paths)

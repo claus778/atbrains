@@ -7,16 +7,22 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+try:
+    import fcntl
+except ImportError:  # Windows 等无 fcntl 平台降级为仅线程锁
+    fcntl = None  # type: ignore[assignment]
 
 
 class OfflineSpool:
-    """线程安全的本地 JSONL 离线队列（有最大体积上限，4xx 不可恢复错误进 deadletter）。"""
+    """线程与多进程安全的本地 JSONL 离线队列（有最大体积上限，4xx 不可恢复错误进 deadletter）。"""
 
     def __init__(self, directory: Path | str, *, max_bytes: int = 10 * 1024 * 1024) -> None:
         self.dir = Path(directory).expanduser()
@@ -24,6 +30,23 @@ class OfflineSpool:
         self.dead_path = self.dir / "deadletter.jsonl"
         self.max_bytes = max(4096, int(max_bytes))
         self._lock = threading.Lock()
+
+    @contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        if fcntl is None:
+            yield
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.dir / "queue.jsonl.lock"
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
     def count(self) -> int:
         with self._lock:
@@ -45,7 +68,7 @@ class OfflineSpool:
         entry = {"ts": round(time.time(), 3), "path": str(path), "payload": payload}
         line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
         encoded = line.encode("utf-8")
-        with self._lock:
+        with self._lock, self._file_lock():
             self.dir.mkdir(parents=True, exist_ok=True)
             cur_size = 0
             try:
@@ -63,12 +86,19 @@ class OfflineSpool:
         if not lines:
             self.queue_path.unlink(missing_ok=True)
             return
-        tmp = self.queue_path.with_name("queue.jsonl.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            for ln in lines:
-                f.write(ln + "\n")
-        os.replace(tmp, self.queue_path)
+        tmp = self.queue_path.with_name(f"queue.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                for ln in lines:
+                    f.write(ln + "\n")
+            os.replace(tmp, self.queue_path)
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def _append_deadletter(self, line: str, reason: str) -> None:
         try:
@@ -86,7 +116,7 @@ class OfflineSpool:
               max_items: int = 100) -> dict[str, int]:
         """按 FIFO 重放队列；遇到瞬时故障立即停止并保留剩余条目。"""
         stats = {"sent": 0, "dropped": 0, "remaining": 0}
-        with self._lock:
+        with self._lock, self._file_lock():
             if not self.queue_path.exists():
                 return stats
             raw_lines = [

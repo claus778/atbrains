@@ -21,6 +21,7 @@ from ..util import (  # noqa: F401
     BrainForbidden,
     _cfg_flag,
     _db_safe,
+    _esc_like,
     _regexp_pattern,
     _regexp_target,
     normalize_platform,
@@ -178,10 +179,10 @@ class KnowledgeMixin:
         params: list[Any] = []
         if subject:
             sql += "AND c.subject LIKE %s "
-            params.append(f"%{subject}%")
+            params.append(f"%{_esc_like(subject)}%")
         if predicate:
             sql += "AND c.predicate LIKE %s "
-            params.append(f"%{predicate}%")
+            params.append(f"%{_esc_like(predicate)}%")
         if query:
             terms = search_terms(query, max_terms=4) or [str(query)]
             pattern = _regexp_pattern(terms) if _cfg_flag(self.cfg, "search_regexp_enabled", 1) else ""
@@ -193,7 +194,7 @@ class KnowledgeMixin:
                 conds = []
                 for term in terms:
                     conds.append("(c.subject LIKE %s OR c.predicate LIKE %s OR v.value_text LIKE %s)")
-                    like = f"%{term}%"
+                    like = f"%{_esc_like(term)}%"
                     params += [like, like, like]
                 sql += "AND (" + " OR ".join(conds) + ") "
         sql += "ORDER BY v.recorded_from DESC, c.id DESC LIMIT %s"
@@ -366,6 +367,7 @@ class KnowledgeMixin:
                 (sid, platform, mach),
             )
             if messages:
+                cur.execute("SAVEPOINT sp_turn_messages")
                 try:
                     stored, stored_bytes, delta = self._store_turn_messages_in_tx(
                         cur, turn_id, sid, messages, total_messages
@@ -375,7 +377,18 @@ class KnowledgeMixin:
                             "UPDATE brain_turns SET message_count = %s, message_bytes = %s WHERE id = %s",
                             (min(stored, 65535), min(stored_bytes, 4294967295), turn_id),
                         )
+                    cur.execute("RELEASE SAVEPOINT sp_turn_messages")
                 except Exception as exc:  # noqa: BLE001
+                    errno = exc.args[0] if getattr(exc, "args", None) else None
+                    # 死锁/断连会导致整笔事务失效，绝不能吞掉后误返未落库的 turn_id
+                    if errno in (1205, 1213, 2006, 2013):
+                        raise
+                    try:
+                        cur.execute("ROLLBACK TO SAVEPOINT sp_turn_messages")
+                        cur.execute("RELEASE SAVEPOINT sp_turn_messages")
+                    except Exception:  # noqa: BLE001
+                        raise exc from None
+                    delta = []
                     logger.warning("atbrains: 转录层写入失败（正文已存）: %s", str(exc)[:200])
         if delta and _cfg_flag(self.cfg, "projection_tables_enabled", 0):
             try:
@@ -391,7 +404,7 @@ class KnowledgeMixin:
             pipe = r.pipeline()
             pipe.xadd(
                 stream,
-                {"sid": sid, "platform": platform, "author": author, "machine": mach,
+                {"sid": sid, "platform": platform, "author": resolved_author, "machine": mach,
                  "agent": ag, "user": u[:600], "assistant": a[:600], "ts": f"{now_s:.3f}"},
                 maxlen=int(self.cfg["stream_maxlen"]), approximate=True,
             )

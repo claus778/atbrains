@@ -47,6 +47,17 @@ def owns_record(ctx: Optional[RequestContext], row: Optional[dict[str, Any]], *,
     return True
 
 
+def turn_owner_sql(mach: str, ag: str) -> tuple[str, list[Any]]:
+    """与 owns_record 语义对齐的 SQL 归属过滤片段（非 admin 隔离同 agent 不同主机）。"""
+    if mach:
+        return (
+            "((agent = %s AND (machine = %s OR machine IN ('', 'server', 'shared'))) "
+            "OR (agent = '' AND (machine = %s OR machine = '')))",
+            [ag, mach, mach],
+        )
+    return "(agent = %s OR agent = '')", [ag]
+
+
 _SCOPED_METHODS = frozenset({
     "remember",
     "forget",

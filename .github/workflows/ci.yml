@@ -16,15 +16,19 @@ jobs:
       - name: Install atbrains-server
         run: |
           python -m pip install --upgrade pip
-          pip install -e ./atbrains-server
-      - name: Compile & unit tests (atbrains-server)
+          pip install -e "./atbrains-server[dev]"
+      - name: Lint, compile & unit tests (atbrains-server)
         working-directory: atbrains-server
         run: |
+          ruff check --select E9,F63,F7,F82 atbrains_server tests tools ops
           python -m compileall -q atbrains_server tools ops
           python tests/test_pure.py
           python tests/test_service.py
+          python ops/verify-refactor.py
           python tools/export-schema.py --from-code > /tmp/schema-check.sql
           test -s /tmp/schema-check.sql
+          docker build -f Dockerfile -t atbrains-server:ci .
+          docker build -f deploy/Dockerfile -t atbrains-server:ci-deploy .
 
   clients-tests:
     runs-on: ubuntu-latest

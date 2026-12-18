@@ -24,6 +24,7 @@ from ..util import (  # noqa: F401
     BrainError,
     BrainForbidden,
     _clip,
+    _esc_like,
     _memory_type,
 )
 
@@ -223,7 +224,7 @@ class MemoriesMixin:
         if str(active) in ("0", "1"):
             conds.append(("active = %s", (int(active),)))
         if q.strip():
-            conds.append(("content LIKE %s", (f"%{q.strip()}%",)))
+            conds.append(("content LIKE %s", (f"%{_esc_like(q.strip())}%",)))
         if kind.strip():
             conds.append(("kind = %s", (kind.strip(),)))
         if machine.strip():

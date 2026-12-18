@@ -47,16 +47,19 @@ export class AtbrainsClient {
     this.writeTimeoutMs = Math.max(500, Number(writeTimeoutMs) || 4000)
   }
 
-  async #request(method, path, body, timeoutMs) {
+  async #request(method, path, body, timeoutMs, { auth = true } = {}) {
     const url = `${this.baseUrl}${path}`
+    const headers = {
+      accept: 'application/json',
+      'x-atbrains-client': this.clientName,
+      'user-agent': 'dsh-atbrains/1.0',
+    }
+    if (auth && this.token) {
+      headers.authorization = `Bearer ${this.token}`
+    }
     const init = {
       method,
-      headers: {
-        accept: 'application/json',
-        authorization: `Bearer ${this.token}`,
-        'x-atbrains-client': this.clientName,
-        'user-agent': 'dsh-atbrains/1.0',
-      },
+      headers,
       signal: AbortSignal.timeout(timeoutMs),
     }
     if (body !== undefined) {
@@ -82,7 +85,7 @@ export class AtbrainsClient {
 
   /** 探活（不需要令牌，用于安装自检）。 */
   health() {
-    return this.#request('GET', '/v1/health', undefined, this.timeoutMs)
+    return this.#request('GET', '/v1/health', undefined, this.timeoutMs, { auth: false })
   }
 
   /** 语义+关键词混合召回；返回服务端已排好序的注入文本与结构化命中。 */

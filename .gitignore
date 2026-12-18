@@ -12,6 +12,7 @@ dist/
 # 运行时数据与机密（绝不入库）
 atbrains-server/data/
 atbrains-server/deploy/data/
+server/data/
 atbrains-server/.env
 atbrains-server/deploy/.env
 service-tokens.json

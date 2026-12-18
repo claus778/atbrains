@@ -391,15 +391,15 @@ class AtbrainsMemoryProvider(MemoryProvider):
 
         if tool_name == "atbrains_recent":
             n = max(1, min(50, int(args.get("n") or 10)))
-            what = str(args.get("what") or "turns")
+            what = str(args.get("what") or "memories")
             data = cli.recent(limit=n)
-            if what == "memories":
-                return {"ok": True, "recent_memories": data.get("hot") or []}
-            turns = data.get("turns") or []
-            for t in turns:
-                t["user"] = str(t.get("user") or "")[:200]
-                t["assistant"] = str(t.get("assistant") or "")[:200]
-            return {"ok": True, "recent_turns": turns}
+            if what == "turns":
+                turns = data.get("turns") or []
+                for t in turns:
+                    t["user"] = str(t.get("user") or "")[:200]
+                    t["assistant"] = str(t.get("assistant") or "")[:200]
+                return {"ok": True, "recent_turns": turns}
+            return {"ok": True, "recent_memories": data.get("hot") or []}
 
         if tool_name == "atbrains_stats":
             return cli.status(light=False)

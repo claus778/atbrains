@@ -104,11 +104,10 @@ class MaintenanceMixin:
             return
         if self._graph_pending() <= 0:
             return
-        got = cast(list, self._exec("SELECT GET_LOCK('brain_graph', 0) AS got", fetch=True))
-        if not (got and got[0].get("got")):
-            logger.debug("atbrains: 图谱增量抽取跳过（另一进程正在抽取）")
-            return
-        try:
+        with self._advisory_lock("brain_graph", 0) as got:
+            if not got:
+                logger.debug("atbrains: 图谱增量抽取跳过（另一进程正在抽取）")
+                return
             res = self.graph_extract(dry_run=False, limit=int(self.cfg.get("graph_auto_limit") or 12),
                                      after_id=int(cur))
             if int(res.get("max_id") or 0) > int(cur):
@@ -119,11 +118,6 @@ class MaintenanceMixin:
                 logger.info("atbrains: 图谱增量抽取 memories=%s 实体=%s 关系=%s 提及=%s 失败=%s",
                             res.get("memories"), res.get("entities"), res.get("edges"),
                             res.get("mentions"), res.get("llm_failed"))
-        finally:
-            try:
-                self._exec("SELECT RELEASE_LOCK('brain_graph')")
-            except Exception:  # noqa: BLE001
-                pass
 
     def _maintenance_tick(self) -> None:
         # 访问计数回写与 prune 解耦：即使维护清理没到周期（或未启用），也要把 Redis 计数落库。
@@ -150,11 +144,10 @@ class MaintenanceMixin:
                     age_days = (datetime.now(timezone.utc) - prev).total_seconds() / 86400.0
                     if age_days < every:
                         return
-        rows = self._exec("SELECT GET_LOCK('brain_prune', 0) AS got", fetch=True)
-        if not (rows and rows[0].get("got")):
-            logger.debug("atbrains: 维护清理跳过（另一进程正在清理）")
-            return
-        try:
+        with self._advisory_lock("brain_prune", 0) as got:
+            if not got:
+                logger.debug("atbrains: 维护清理跳过（另一进程正在清理）")
+                return
             result = self.prune(dry_run=False)
             now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             self._meta_set("last_prune", now)
@@ -162,11 +155,6 @@ class MaintenanceMixin:
             logger.info("atbrains: 维护清理完成 turns=%s sessions=%s archive=%s 下次 %s",
                         result.get("turns", 0), result.get("sessions", 0),
                         result.get("archives", 0), next_txt)
-        finally:
-            try:
-                self._exec("SELECT RELEASE_LOCK('brain_prune')")
-            except Exception:  # noqa: BLE001
-                pass
 
     def ping(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -274,20 +262,20 @@ class MaintenanceMixin:
         if t_days > 0:
             targets.append((
                 "turns",
-                "DELETE FROM brain_turns WHERE ts < (NOW() - INTERVAL %s DAY)",
-                "SELECT COUNT(*) AS c FROM brain_turns WHERE ts < (NOW() - INTERVAL %s DAY)",
+                "DELETE FROM brain_turns WHERE ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)",
+                "SELECT COUNT(*) AS c FROM brain_turns WHERE ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)",
                 (t_days,)))
         if a_days > 0:
             targets.append((
                 "archives",
-                "DELETE FROM brain_archive WHERE ts < (NOW() - INTERVAL %s DAY)",
-                "SELECT COUNT(*) AS c FROM brain_archive WHERE ts < (NOW() - INTERVAL %s DAY)",
+                "DELETE FROM brain_archive WHERE ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)",
+                "SELECT COUNT(*) AS c FROM brain_archive WHERE ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)",
                 (a_days,)))
         if i_days > 0:
             # 不用 COALESCE(deactivated_at, updated_at)：那会让谓词不可索引（全表扫）；
             # 拆成两段等价条件，正常行能走 deactivated_at 索引。
-            inactive_cond = ("active = 0 AND (deactivated_at < (NOW() - INTERVAL %s DAY) "
-                             "OR (deactivated_at IS NULL AND updated_at < (NOW() - INTERVAL %s DAY)))")
+            inactive_cond = ("active = 0 AND (deactivated_at < (UTC_TIMESTAMP() - INTERVAL %s DAY) "
+                             "OR (deactivated_at IS NULL AND updated_at < (UTC_TIMESTAMP() - INTERVAL %s DAY)))")
             targets.append((
                 "inactive_memories",
                 f"DELETE FROM brain_memories WHERE {inactive_cond}",
@@ -305,9 +293,9 @@ class MaintenanceMixin:
                 ()))
         if s_days > 0:
             # 会话索引：只删“旧、且其轮次已不在库中（或同样过期）”的行
-            cond = ("last_active < (NOW() - INTERVAL %s DAY) AND NOT EXISTS "
+            cond = ("last_active < (UTC_TIMESTAMP() - INTERVAL %s DAY) AND NOT EXISTS "
                     "(SELECT 1 FROM brain_turns t WHERE t.session_id = brain_sessions.session_id "
-                    "AND t.ts >= (NOW() - INTERVAL %s DAY))")
+                    "AND t.ts >= (UTC_TIMESTAMP() - INTERVAL %s DAY))")
             targets.append((
                 "sessions",
                 f"DELETE FROM brain_sessions WHERE {cond}",
@@ -317,7 +305,7 @@ class MaintenanceMixin:
         if t_days > 0:
             # 先清转录层（按所属轮次的时间），再删轮次本体
             msg_cond = ("FROM brain_turn_messages m JOIN brain_turns t ON t.id = m.turn_id "
-                        "WHERE t.ts < (NOW() - INTERVAL %s DAY)")
+                        "WHERE t.ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)")
             if dry_run:
                 out["turn_messages"] = int(self._exec(
                     "SELECT COUNT(*) AS c " + msg_cond, (t_days,), fetch=True)[0]["c"] or 0)
@@ -325,14 +313,14 @@ class MaintenanceMixin:
                 rowcount, _ = self._exec("DELETE m " + msg_cond, (t_days,))
                 out["turn_messages"] = int(rowcount)
             # 情节头与证据链随轮次一起清（主张版本本身保留，只把断掉的证据引用摘掉）
-            ep_cond = "FROM brain_episodes e JOIN brain_turns t ON t.id = e.turn_id WHERE t.ts < (NOW() - INTERVAL %s DAY)"
+            ep_cond = "FROM brain_episodes e JOIN brain_turns t ON t.id = e.turn_id WHERE t.ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)"
             ev_cond = ("FROM brain_claim_evidence e JOIN brain_turns t ON t.id = e.turn_id "
-                       "WHERE t.ts < (NOW() - INTERVAL %s DAY)")
+                       "WHERE t.ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)")
             # v9 的两张投影表同样随轮次清理（不要留孤儿行）
             th_cond = ("FROM brain_thoughts x JOIN brain_turns t ON t.id = x.turn_id "
-                       "WHERE t.ts < (NOW() - INTERVAL %s DAY)")
+                       "WHERE t.ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)")
             tc_cond = ("FROM brain_tool_calls x JOIN brain_turns t ON t.id = x.turn_id "
-                       "WHERE t.ts < (NOW() - INTERVAL %s DAY)")
+                       "WHERE t.ts < (UTC_TIMESTAMP() - INTERVAL %s DAY)")
             if dry_run:
                 out["episodes"] = int(self._exec("SELECT COUNT(*) AS c " + ep_cond, (t_days,), fetch=True)[0]["c"] or 0)
                 out["claim_evidence"] = int(self._exec("SELECT COUNT(*) AS c " + ev_cond, (t_days,), fetch=True)[0]["c"] or 0)
@@ -346,11 +334,18 @@ class MaintenanceMixin:
                 self._exec(
                     "UPDATE brain_claim_versions v LEFT JOIN brain_turns t ON t.id = v.source_turn_id "
                     "SET v.source_turn_id = NULL WHERE v.source_turn_id IS NOT NULL AND t.id IS NULL")
+        expired_ids: list[int] = []
         for name, delete_sql, count_sql, params in targets:
             if dry_run:
                 out[name] = int(self._exec(count_sql, params, fetch=True)[0]["c"] or 0)
             else:
                 if name == "expired":
+                    exp_rows = self._exec(
+                        "SELECT id FROM brain_memories WHERE active = 1 "
+                        "AND expires_at IS NOT NULL AND expires_at < UTC_TIMESTAMP()",
+                        fetch=True,
+                    )
+                    expired_ids = [int(r["id"]) for r in exp_rows]
                     rowcount, _ = self._exec(delete_sql, params)
                     out[name] = int(rowcount)
                 else:
@@ -362,6 +357,26 @@ class MaintenanceMixin:
                         if not rowcount or int(rowcount) < 5000:
                             break
                     out[name] = total_deleted
+        if not dry_run:
+            if expired_ids:
+                try:
+                    r = self.redis()
+                    pipe = r.pipeline()
+                    for mid in expired_ids:
+                        pipe.delete(self._rk("hot", mid))
+                        pipe.zrem(self._rk("hot", "index"), str(mid))
+                    pipe.execute()
+                except Exception:  # noqa: BLE001
+                    pass
+            changed = any(
+                int(out.get(k) or 0) > 0
+                for k in ("turns", "archives", "inactive_memories", "expired", "sessions")
+            )
+            if changed:
+                vec_dirty = bool(int(out.get("expired") or 0) or int(out.get("inactive_memories") or 0))
+                self._invalidate_caches(vec_dirty=vec_dirty, bump_qver=True)
+                if vec_dirty:
+                    self._wake_drainer()
         out["skipped"] = [name for name, days in (("turns", t_days), ("archives", a_days),
                                                   ("inactive_memories", i_days), ("sessions", s_days))
                           if days <= 0]

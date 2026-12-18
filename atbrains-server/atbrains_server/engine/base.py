@@ -18,7 +18,7 @@ from ..schema import (  # noqa: F401
     _SCHEMA_READY,
     _benign_ddl_error,
 )
-from ..util import _cfg_flag, _db_safe  # noqa: F401
+from ..util import BrainError, _cfg_flag, _db_safe  # noqa: F401
 
 logger = logging.getLogger("atbrains")
 
@@ -146,6 +146,28 @@ class BaseMixin:
             if healthy:
                 self._return_conn(conn)
 
+    @contextmanager
+    def _advisory_lock(self, name: str, timeout: int = 0) -> Iterator[bool]:
+        """在单一独占 MariaDB 连接上持有 GET_LOCK / RELEASE_LOCK，避免连接池复用导致锁泄漏。"""
+        with self._borrow_conn() as conn:
+            got = False
+            with conn.cursor() as cur:
+                cur.execute("SELECT GET_LOCK(%s, %s) AS got", (str(name), max(0, int(timeout))))
+                row = cur.fetchone()
+                got = bool(row and row.get("got") == 1)
+            try:
+                yield got
+            finally:
+                if got:
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute("SELECT RELEASE_LOCK(%s)", (str(name),))
+                    except Exception:  # noqa: BLE001
+                        try:
+                            conn.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+
     def _exec(self, sql: str, params: tuple = (), *, fetch: bool = False):
         import pymysql
 
@@ -262,6 +284,8 @@ class BaseMixin:
                     if current < SCHEMA_VERSION:
                         cur.execute("SELECT GET_LOCK('brain_schema_migrate', 15) AS got")
                         got = (cur.fetchone() or {}).get("got")
+                        if got != 1:
+                            raise BrainError("获取 schema 迁移锁 brain_schema_migrate 超时，请稍后重试")
                         try:
                             cur.execute("SELECT meta_value FROM brain_meta WHERE meta_key = 'schema_version'")
                             row = cur.fetchone()
@@ -283,8 +307,7 @@ class BaseMixin:
                                 "ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value)",
                                 (str(SCHEMA_VERSION),))
                         finally:
-                            if got:
-                                cur.execute("SELECT RELEASE_LOCK('brain_schema_migrate')")
+                            cur.execute("SELECT RELEASE_LOCK('brain_schema_migrate')")
             self._schema_ready = True
             _SCHEMA_READY.add(ready_key)
         if self._workers_wanted:

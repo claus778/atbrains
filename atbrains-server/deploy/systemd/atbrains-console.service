@@ -1,19 +1,20 @@
 [Unit]
-Description=atbrains memory console (/web + /v1 + /mcp)
-Documentation=file:///root/atbrains/README.md
+Description=atbrains universal memory server (/v1 + /mcp + Web Console)
+Documentation=file:///root/atbrains/atbrains-server/README.md
 After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/root/.hermes/plugins/atbrains/console
-ExecStart=/root/.hermes/plugins/atbrains/console/run.sh
+WorkingDirectory=/root/atbrains/atbrains-server
+EnvironmentFile=-/root/atbrains/atbrains-server/.env
+ExecStart=/root/atbrains/atbrains-server/.venv/bin/atbrains-server serve
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM
 TimeoutStopSec=10
-StandardOutput=append:/var/log/atbrains-console.log
-StandardError=append:/var/log/atbrains-console.log
+StandardOutput=append:/var/log/atbrains-server.log
+StandardError=append:/var/log/atbrains-server.log
 
 [Install]
 WantedBy=multi-user.target

@@ -191,12 +191,14 @@ class CurationMixin:
             if not dry_run:
                 # 显式 updated_at = updated_at：标记取代关系不该刷新记忆的“最后更新/年龄”信号
                 rowcount, _ = self._exec(
-                    "UPDATE brain_memories SET superseded_by = %s, superseded_at = NOW(), "
+                    "UPDATE brain_memories SET superseded_by = %s, superseded_at = UTC_TIMESTAMP(), "
                     "updated_at = updated_at "
                     "WHERE id = %s AND active = 1 AND superseded_by IS NULL", (wid, lid))
                 if rowcount:
                     out["applied"] += 1
         if out["applied"]:
+            self._invalidate_caches(vec_dirty=True)
+            self._wake_drainer()
             logger.info("atbrains: 取代检测标记 %s 条旧记忆（阈值 %s）", out["applied"], th)
         return out
 
@@ -207,6 +209,9 @@ class CurationMixin:
             "UPDATE brain_memories SET superseded_by = NULL, superseded_at = NULL, "
             "updated_at = updated_at "
             "WHERE id = %s AND superseded_by IS NOT NULL", (int(mem_id),))
+        if rowcount:
+            self._invalidate_caches(vec_dirty=True)
+            self._wake_drainer()
         return {"id": int(mem_id), "cleared": rowcount}
 
     _CONSOLIDATE_PROMPT = (
@@ -356,4 +361,7 @@ class CurationMixin:
             out["merged"] += 1
             marked.add(old_id)
             marked.add(new_id)
+        if not dry_run and (out["superseded"] or out["merged"]):
+            self._invalidate_caches(vec_dirty=True)
+            self._wake_drainer()
         return out

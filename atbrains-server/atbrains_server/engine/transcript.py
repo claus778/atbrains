@@ -12,6 +12,7 @@ import zlib
 from ..context import (
     RequestContext,
     owns_record,
+    turn_owner_sql,
 )
 from ..util import (  # noqa: F401
     BrainForbidden,
@@ -20,6 +21,7 @@ from ..util import (  # noqa: F401
     _cfg_flag,
     _db_safe,
     _epoch_to_dt,
+    _esc_like,
     _window_start,
     normalize_platform,
 )
@@ -224,10 +226,11 @@ class TranscriptMixin:
                     "SELECT id FROM brain_turns WHERE session_id = %s ORDER BY ts DESC, id DESC LIMIT 1",
                     (str(session_id)[:96],), fetch=True)
             else:
+                scope_sql, scope_params = turn_owner_sql(mach, ag)
                 rows = self._exec(
-                    "SELECT id FROM brain_turns WHERE session_id = %s "
-                    "AND (agent = %s OR (agent = '' AND machine = %s)) ORDER BY ts DESC, id DESC LIMIT 1",
-                    (str(session_id)[:96], ag, mach), fetch=True)
+                    f"SELECT id FROM brain_turns WHERE session_id = %s AND {scope_sql} "
+                    "ORDER BY ts DESC, id DESC LIMIT 1",
+                    (str(session_id)[:96], *scope_params), fetch=True)
             tid = int(rows[0]["id"]) if rows else 0
         if tid <= 0:
             return {"found": False, "reason": "需要 turn_id，或可用的 session_id",
@@ -332,8 +335,8 @@ class TranscriptMixin:
         if session_id.strip():
             conds.append(("session_id = %s", (session_id.strip(),)))
         if q.strip():
-            conds.append(("(user_content LIKE %s OR assistant_content LIKE %s)",
-                          (f"%{q.strip()}%", f"%{q.strip()}%")))
+            like = f"%{_esc_like(q.strip())}%"
+            conds.append(("(user_content LIKE %s OR assistant_content LIKE %s)", (like, like)))
         where = "WHERE " + " AND ".join(c for c, _ in conds) if conds else ""
         args: list[Any] = []
         for _, vals in conds:
@@ -362,7 +365,7 @@ class TranscriptMixin:
         if machine.strip():
             conds.append(("machine = %s", (machine.strip(),)))
         if q.strip():
-            conds.append(("session_id LIKE %s", (f"%{q.strip()}%",)))
+            conds.append(("session_id LIKE %s", (f"%{_esc_like(q.strip())}%",)))
         where = "WHERE " + " AND ".join(c for c, _ in conds) if conds else ""
         args: list[Any] = []
         for _, vals in conds:

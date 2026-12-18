@@ -1,11 +1,12 @@
 """账号验证：从迁移 SQL 原文提取密码（零手抄），机械测试三个 agent 账号与越权隔离。"""
+import os
 import re
 import sys
 
-sys.path.insert(0, "/root/.hermes/plugins/atbrains-memory/vendor")
 import pymysql  # noqa: E402
 
-SQL = "/root/agent-db/migration-20261012.sql"
+SQL = os.environ.get("ATBRAINS_MIGRATION_SQL", "/root/agent-db/migration-20261012.sql")
+ENV_FILE = os.environ.get("ATBRAINS_ENV_FILE", "/root/atbrains/atbrains-server/.env")
 text = open(SQL, encoding="utf-8").read()
 
 
@@ -42,8 +43,8 @@ for user, target, expect_ok in checks:
     password = pw(user) if user != "agent" else None
     if user == "agent":
         # 从 .env 读
-        for line in open("/root/.hermes/.env", encoding="utf-8"):
-            if line.startswith("BRAIN_MARIADB_PASSWORD="):
+        for line in open(ENV_FILE, encoding="utf-8"):
+            if line.startswith(("ATBRAINS_MARIADB_PASSWORD=", "BRAIN_MARIADB_PASSWORD=")):
                 v = line.split("=", 1)[1].strip()
                 password = v[1:-1] if v[:1] in "\"'" else v
     try:

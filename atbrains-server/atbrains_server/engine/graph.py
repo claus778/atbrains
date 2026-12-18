@@ -184,7 +184,9 @@ class GraphMixin:
         self._invalidate_caches(bump_qver=False)
         return out
 
-    def graph_search_memories(self, query: str, *, limit: int = 12) -> list[dict[str, Any]]:
+    def graph_search_memories(self, query: str, *, limit: int = 12,
+                              kind: Optional[str] = None,
+                              agent: Optional[str] = None) -> list[dict[str, Any]]:
         """查询期图谱路：实体名匹配 → 直接提及的记忆 + 1 跳邻居提及的记忆（不调 LLM）。"""
         if not int(self.cfg.get("graph_enabled") or 0) or not (query or "").strip():
             return []
@@ -223,14 +225,26 @@ class GraphMixin:
         add_memories(neigh[:40], 0.5)
         if not scored:
             return []
-        top = sorted(scored.items(), key=lambda kv: (-kv[1], -kv[0]))[: max(1, int(limit))]
+        # 过滤 kind/agent 时先放宽候选池再截断，避免高分不匹配项挤掉匹配项
+        pool_n = max(1, int(limit)) * (4 if (kind or agent) else 1)
+        top = sorted(scored.items(), key=lambda kv: (-kv[1], -kv[0]))[:pool_n]
         ids = [mid for mid, _ in top]
         mk2 = ", ".join(["%s"] * len(ids))
-        rows = self._exec(
+        sql = (
             "SELECT id, kind, memory_type, content, tags, importance, source, session_id, machine, agent, "
             "created_at, updated_at, access_count, last_accessed_at, expires_at "
-            f"FROM brain_memories WHERE active = 1 AND superseded_by IS NULL AND id IN ({mk2})",
-            tuple(ids), fetch=True)
+            "FROM brain_memories WHERE active = 1 AND superseded_by IS NULL "
+            "AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) "
+            f"AND id IN ({mk2}) "
+        )
+        qparams: list[Any] = list(ids)
+        if kind:
+            sql += "AND kind = %s "
+            qparams.append(str(kind))
+        if agent:
+            sql += "AND agent = %s "
+            qparams.append(str(agent).strip().lower()[:32])
+        rows = self._exec(sql, tuple(qparams), fetch=True)
         by_id = {int(r["id"]): dict(r) for r in rows}
         out: list[dict[str, Any]] = []
         for mid, sc in top:
@@ -240,6 +254,8 @@ class GraphMixin:
             row["gscore"] = round(sc, 3)
             row["via"] = "graph"
             out.append(row)
+            if len(out) >= max(1, int(limit)):
+                break
         return out
 
     def graph_status(self) -> dict[str, Any]:

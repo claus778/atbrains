@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -44,6 +45,55 @@ class Forbidden(PermissionError):
 
 class NotFound(LookupError):
     """目标资源不存在 → 404。"""
+
+
+class Conflict(ValueError):
+    """目标资源冲突（如重复创建同名令牌）→ 409。"""
+
+
+_PRIVATE_PROXY_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
+
+
+def _is_trusted_proxy(remote_ip: str, spec: str) -> bool:
+    """判断直连对端是否属于可信反向代理（防止公网客户端伪造 X-Real-IP / X-Forwarded-For）。"""
+    mode = str(spec or "").strip().lower()
+    if not mode or mode in ("none", "0", "false", "off"):
+        return False
+    if mode in ("*", "all"):
+        return True
+    raw = str(remote_ip or "").strip().strip("[]")
+    if not raw:
+        return False
+    if raw.lower() == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return False
+    if mode == "private":
+        return any(addr in net for net in _PRIVATE_PROXY_NETS)
+    for token in mode.split(","):
+        item = token.strip()
+        if not item:
+            continue
+        try:
+            if "/" in item:
+                if addr in ipaddress.ip_network(item, strict=False):
+                    return True
+            elif addr == ipaddress.ip_address(item):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _safe_error(exc: BaseException) -> str:
@@ -273,10 +323,17 @@ class MemoryService:
     ) -> None:
         if not ident or not ident.name or ident.name == "console":
             return
-        ip = header_value(headers, "X-Real-IP").strip()
-        if not ip:
-            xff = header_value(headers, "X-Forwarded-For").strip()
-            ip = xff.split(",")[0].strip() if xff else str(remote_ip or "").strip()
+        peer = str(remote_ip or "").strip()
+        ip = peer
+        trusted_spec = str(self.base_cfg.get("trusted_proxies") or "private")
+        if _is_trusted_proxy(peer, trusted_spec):
+            xrip = header_value(headers, "X-Real-IP").strip()
+            if xrip:
+                ip = xrip
+            else:
+                xff = header_value(headers, "X-Forwarded-For").strip()
+                if xff:
+                    ip = xff.split(",")[0].strip() or peer
         ua = header_value(headers, "User-Agent").strip()[:120]
         hdr_client = infer_client("", header_value(headers, "X-Atbrains-Client"))
         detected = hdr_client or ident.client
@@ -351,6 +408,8 @@ class MemoryService:
                 return 401, {"ok": False, "error": "unauthorized"}
             self.record_activity(ident, channel="v1", headers=headers, path=path, remote_ip=remote_ip)
             return 200, getattr(self, handler)(ident, payload, query)
+        except Conflict as e:
+            return 409, {"ok": False, "error": str(e)}
         except BadRequest as e:
             return 400, {"ok": False, "error": str(e)}
         except PermissionError as e:
@@ -844,16 +903,23 @@ class MemoryService:
             if name in BUILTIN_ADMIN_NAMES and role == "agent":
                 raise BadRequest(f"{name} 为系统内置管理员令牌，不能作为普通客户端令牌签发")
             eff_client = infer_client(agent, client, role=role)
-            tok = self.tokens.add(
-                name,
-                role=role,
-                machine=machine,
-                agent=agent,
-                client=eff_client,
-                note=note,
-                attrs=attrs,
-                protected=protected,
-            )
+            create_only = as_bool(body.get("create_only"), False)
+            try:
+                tok = self.tokens.add(
+                    name,
+                    role=role,
+                    machine=machine,
+                    agent=agent,
+                    client=eff_client,
+                    note=note,
+                    attrs=attrs,
+                    protected=protected,
+                    create_only=create_only,
+                )
+            except FileExistsError as exc:
+                raise Conflict(str(exc)) from None
+            except ValueError as exc:
+                raise BadRequest(str(exc)) from None
             ent = self.tokens.entries().get(name) or {"token": tok, "role": role or "agent"}
             info = self.tokens.resolve_entry(name, ent)
             return {

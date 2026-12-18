@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -125,6 +126,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 运维探测（可选，默认空表示自动探测）
     "access_log": "",
     "data_dir": "",
+    # HTTP 边界与代理信任（private = 信任环回与 RFC1918 私网代理；none = 不信任转发头；或逗号分隔 IP/CIDR）
+    "trusted_proxies": "private",
+    "http_socket_timeout": 30,
 }
 
 # 机密：每个配置键按顺序尝试多个环境变量（通用 ATBRAINS_* 优先，兼容历史变量名）
@@ -132,7 +136,8 @@ SECRET_ENV_CANDIDATES: dict[str, tuple[str, ...]] = {
     "redis_password": ("ATBRAINS_REDIS_PASSWORD", "BRAIN_REDIS_PASSWORD"),
     "mariadb_password": ("ATBRAINS_MARIADB_PASSWORD", "BRAIN_MARIADB_PASSWORD"),
     "qdrant_api_key": ("ATBRAINS_QDRANT_API_KEY",),
-    "embed_api_key": ("ATBRAINS_EMBED_API_KEY", "ATBRAINS_QDRANT_API_KEY"),
+    # 严禁回退到 ATBRAINS_QDRANT_API_KEY，避免本地 Qdrant 密钥外发给第三方 Embedding 服务
+    "embed_api_key": ("ATBRAINS_EMBED_API_KEY",),
     "distill_api_key": (
         "ATBRAINS_DISTILL_API_KEY",
         "HERMES_CUSTOM_API_COMMANDCODE_AI_API_KEY",
@@ -190,6 +195,8 @@ NON_SECRET_ENV_VARS: dict[str, tuple[str, ...]] = {
     "max_body_bytes": ("ATBRAINS_MAX_BODY_BYTES",),
     "access_log": ("ATBRAINS_ACCESS_LOG",),
     "data_dir": ("ATBRAINS_DATA_DIR",),
+    "trusted_proxies": ("ATBRAINS_TRUSTED_PROXIES",),
+    "http_socket_timeout": ("ATBRAINS_HTTP_SOCKET_TIMEOUT",),
 }
 
 PROVIDER_NAME = "atbrains-memory"
@@ -285,18 +292,20 @@ def _dotenv_value(raw: str) -> str:
 
 
 _DOTENV_CACHE: dict[tuple[str, int], dict[str, str]] = {}
+_DOTENV_LOCK = threading.Lock()
 
 
 def _dotenv_all(env_path: Path) -> dict[str, str]:
-    """解析 .env 子集（bare / 'single' / "double"），按 mtime 缓存。"""
+    """解析 .env 子集（bare / 'single' / "double"），按 mtime 线程安全缓存。"""
     try:
         st = env_path.stat()
     except OSError:
         return {}
     cache_key = (str(env_path), st.st_mtime_ns)
-    cached = _DOTENV_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    with _DOTENV_LOCK:
+        cached = _DOTENV_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     try:
         text = env_path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -312,8 +321,10 @@ def _dotenv_all(env_path: Path) -> dict[str, str]:
         if not sep:
             continue
         parsed.setdefault(name.strip(), _dotenv_value(value))
-    _DOTENV_CACHE.clear()
-    _DOTENV_CACHE[cache_key] = parsed
+    with _DOTENV_LOCK:
+        if len(_DOTENV_CACHE) >= 32:
+            _DOTENV_CACHE.clear()
+        _DOTENV_CACHE[cache_key] = parsed
     return parsed
 
 

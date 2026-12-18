@@ -11,6 +11,7 @@ import re
 from ..context import (
     RequestContext,
     owns_record,
+    turn_owner_sql,
 )
 from ..util import (  # noqa: F401
     _cfg_flag,
@@ -51,7 +52,9 @@ class RecallMixin:
         sql = (
             "SELECT id, kind, memory_type, content, tags, importance, source, session_id, machine, agent, "
             "created_at, updated_at, access_count, last_accessed_at, expires_at "
-            f"FROM brain_memories WHERE active = 1 AND superseded_by IS NULL AND ({where}) "
+            "FROM brain_memories WHERE active = 1 AND superseded_by IS NULL "
+            "AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) "
+            f"AND ({where}) "
         )
         if kind:
             sql += "AND kind = %s "
@@ -80,11 +83,12 @@ class RecallMixin:
         )
         mach, ag, role = self._identity(ctx)
         if role != "admin":
-            sql += "AND (agent = %s OR (agent = '' AND machine = %s)) "
-            params.extend([ag, mach])
+            scope_sql, scope_params = turn_owner_sql(mach, ag)
+            sql += f"AND {scope_sql} "
+            params.extend(scope_params)
         window_days = int(self.cfg.get("search_turns_days") or 0)
         if window_days > 0:
-            sql += "AND ts >= (NOW() - INTERVAL %s DAY) "
+            sql += "AND ts >= (UTC_TIMESTAMP() - INTERVAL %s DAY) "
             params.append(window_days)
         sql += "ORDER BY ts DESC, id DESC LIMIT %s"
         params.append(int(limit))
@@ -126,10 +130,11 @@ class RecallMixin:
                 "SELECT id, session_id, platform, author, machine, agent, user_content, assistant_content, ts "
                 "FROM brain_turns ORDER BY ts DESC LIMIT %s", (want_limit,), fetch=True)
         else:
+            scope_sql, scope_params = turn_owner_sql(mach, ag)
             rows = self._exec(
                 "SELECT id, session_id, platform, author, machine, agent, user_content, assistant_content, ts "
-                "FROM brain_turns WHERE (agent = %s OR (agent = '' AND machine = %s)) "
-                "ORDER BY ts DESC LIMIT %s", (ag, mach, want_limit), fetch=True)
+                f"FROM brain_turns WHERE {scope_sql} "
+                "ORDER BY ts DESC LIMIT %s", (*scope_params, want_limit), fetch=True)
         return [{
             "stream_id": str(r["id"]), "session": r["session_id"], "platform": r["platform"],
             "author": r.get("author", ""), "machine": r.get("machine", ""),
@@ -244,7 +249,8 @@ class RecallMixin:
         """无焦点检索词时的重点记忆列表：高重要度 + 最近更新。"""
         self.ensure_schema()
         sql = ("SELECT id, kind, memory_type, content, tags, importance, agent, machine, updated_at "
-               "FROM brain_memories WHERE active = 1 AND superseded_by IS NULL ")
+               "FROM brain_memories WHERE active = 1 AND superseded_by IS NULL "
+               "AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) ")
         params: list[Any] = []
         if kind:
             sql += "AND kind = %s "

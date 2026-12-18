@@ -23,7 +23,9 @@ from atbrains_server.config import (  # noqa: E402
     _dotenv_value,
     resolve_config,
 )
-from atbrains_server.context import RequestContext, ScopedStore, owns_record  # noqa: E402
+from atbrains_server.context import RequestContext, ScopedStore, owns_record, turn_owner_sql  # noqa: E402
+from atbrains_server.engine.net import _is_private_host  # noqa: E402
+from atbrains_server.service import _is_trusted_proxy  # noqa: E402
 from atbrains_server.schema import _benign_ddl_error, _is_duplicate_error  # noqa: E402
 from atbrains_server.store import AtbrainsStore  # noqa: E402
 from atbrains_server.util import (  # noqa: E402
@@ -409,6 +411,7 @@ class ServerConfigTest(unittest.TestCase):
                 "ATBRAINS_MARIADB_HOST": "db.internal",
                 "ATBRAINS_MARIADB_PORT": "3307",
                 "ATBRAINS_QDRANT_API_KEY": "qk-test",
+                "ATBRAINS_EMBED_API_KEY": "",
                 "ATBRAINS_AGENT": "codex",
             }
             with mock.patch.dict(os.environ, env, clear=False):
@@ -416,11 +419,16 @@ class ServerConfigTest(unittest.TestCase):
             self.assertEqual(cfg["mariadb_host"], "db.internal")
             self.assertEqual(cfg["mariadb_port"], 3307)
             self.assertEqual(cfg["qdrant_api_key"], "qk-test")
-            self.assertEqual(cfg["embed_api_key"], "qk-test")
+            # Qdrant 密钥绝不能回退泄露给第三方 Embedding 接口
+            self.assertNotIn("embed_api_key", cfg)
             self.assertEqual(cfg["agent"], "codex")
             st = AtbrainsStore(cfg)
             self.assertEqual(st.agent, "codex")
-            self.assertEqual(st._vector_secrets(), {"qdrant": "qk-test", "embed": "qk-test"})
+            self.assertEqual(st._vector_secrets(), {"qdrant": "qk-test"})
+            # 显式设置 ATBRAINS_EMBED_API_KEY 后两者独立生效
+            with mock.patch.dict(os.environ, {**env, "ATBRAINS_EMBED_API_KEY": "ek-test"}, clear=False):
+                cfg2 = resolve_config()
+            self.assertEqual(AtbrainsStore(cfg2)._vector_secrets(), {"qdrant": "qk-test", "embed": "ek-test"})
 
     def test_request_context_and_ownership(self) -> None:
         eng = AtbrainsStore(dict(DEFAULT_CONFIG))
@@ -433,6 +441,106 @@ class ServerConfigTest(unittest.TestCase):
         self.assertFalse(owns_record(ctx, {"machine": "laptop", "agent": "hermes"}))
         self.assertFalse(owns_record(ctx, {"machine": "other", "agent": "codex"}))
         self.assertTrue(owns_record(RequestContext(role="admin"), {"machine": "other", "agent": "hermes"}))
+        sql, params = turn_owner_sql("laptop", "codex")
+        self.assertIn("machine = %s", sql)
+        self.assertEqual(params, ["codex", "laptop", "laptop"])
+
+
+class HardeningRegressionTest(unittest.TestCase):
+    def test_private_host_and_trusted_proxy(self) -> None:
+        self.assertTrue(_is_private_host("127.0.0.1"))
+        self.assertTrue(_is_private_host("qdrant"))
+        self.assertTrue(_is_private_host("db.internal"))
+        self.assertFalse(_is_private_host("api.siliconflow.cn"))
+        self.assertTrue(_is_trusted_proxy("127.0.0.1", "private"))
+        self.assertTrue(_is_trusted_proxy("172.18.0.2", "private"))
+        self.assertFalse(_is_trusted_proxy("203.0.113.5", "private"))
+        self.assertFalse(_is_trusted_proxy("127.0.0.1", "none"))
+        self.assertTrue(_is_trusted_proxy("203.0.113.5", "203.0.113.0/24"))
+
+    def test_advisory_lock_uses_single_borrowed_connection(self) -> None:
+        st = AtbrainsStore(dict(DEFAULT_CONFIG))
+        calls: list[tuple[int, str, tuple]] = []
+
+        class FakeCursor:
+            def __init__(self, cid: int) -> None:
+                self.cid = cid
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, sql: str, params: tuple = ()) -> None:
+                calls.append((self.cid, sql, params))
+
+            def fetchone(self):
+                return {"got": 1}
+
+        class FakeConn:
+            def __init__(self, cid: int) -> None:
+                self.cid = cid
+
+            def cursor(self):
+                return FakeCursor(self.cid)
+
+            def close(self) -> None:
+                pass
+
+        conn_id = 0
+
+        def fake_checkout():
+            nonlocal conn_id
+            conn_id += 1
+            return FakeConn(conn_id)
+
+        st._checkout_conn = fake_checkout  # type: ignore[method-assign]
+        with st._advisory_lock("brain_vector_drain", 0) as got:
+            self.assertTrue(got)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0], calls[1][0])
+        self.assertIn("GET_LOCK", calls[0][1])
+        self.assertIn("RELEASE_LOCK", calls[1][1])
+
+    def test_distill_extract_preserves_slot(self) -> None:
+        st = AtbrainsStore(dict(DEFAULT_CONFIG))
+        st._distill_llm_chat = lambda _msgs: json.dumps([  # type: ignore[method-assign]
+            {
+                "content": "记忆库 schema 已升级到 v13",
+                "kind": "fact",
+                "importance": 8,
+                "tags": ["schema"],
+                "evidence_turn_ids": [12],
+                "slot": {"subject": "atbrains", "predicate": "schema 版本", "value": "v13"},
+            }
+        ], ensure_ascii=False)
+        items = st._distill_extract([{"id": 12, "user_content": "u", "assistant_content": "a"}])
+        self.assertEqual(len(items), 1)
+        self.assertEqual(
+            items[0]["slot"],
+            {"subject": "atbrains", "predicate": "schema 版本", "value": "v13"},
+        )
+
+    def test_hybrid_recall_forwards_filters_and_slices_kw_fallback(self) -> None:
+        st = AtbrainsStore({**DEFAULT_CONFIG, "graph_enabled": 1, "graph_route_weight": 0.35})
+        seen_graph: list[tuple] = []
+        kw_rows = [
+            {"id": i, "kind": "fact", "memory_type": "knowledge", "content": f"m{i}", "importance": 5, "access_count": 0}
+            for i in range(1, 15)
+        ]
+        st.search_memories = lambda q, *, limit=5, kind=None, agent=None: kw_rows[:limit]  # type: ignore[method-assign]
+        st.vector_search_memories = lambda q, *, limit=8, kind=None, agent=None: []  # type: ignore[method-assign]
+
+        def fake_graph(q, *, limit=12, kind=None, agent=None):
+            seen_graph.append((kind, agent))
+            return []
+
+        st.graph_search_memories = fake_graph  # type: ignore[method-assign]
+        res = st.search_memories_hybrid("test", limit=3, kind="fact", agent="hermes")
+        self.assertEqual(seen_graph, [("fact", "hermes")])
+        self.assertEqual(len(res), 3)
+        self.assertTrue(all(r.get("via") == "kw" for r in res))
 
 
 if __name__ == "__main__":

@@ -24,13 +24,15 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${ATBRAINS_REDIS_PASSWORD:-change-me-redis}
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${ATBRAINS_REDIS_PASSWORD:-change-me-redis}"]
     ports:
       - "127.0.0.1:9079:6379"
     volumes:
       - ${ATBRAINS_REDIS_DATA_DIR:-./data/redis}:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${ATBRAINS_REDIS_PASSWORD:-change-me-redis}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 10

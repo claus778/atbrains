@@ -165,10 +165,7 @@ class VectorsMixin:
         self._drain_ticks = 0
         self._vec_dirty = False
         self._vector_cache = None
-        got = False
-        try:
-            rows = self._exec("SELECT GET_LOCK('brain_vector_drain', 0) AS got", fetch=True)
-            got = bool(rows and rows[0].get("got"))
+        with self._advisory_lock("brain_vector_drain", 0) as got:
             if not got:
                 logger.info("atbrains: 另一路 drain 正持有锁，本轮跳过")
                 stats["skipped_locked"] = True
@@ -260,12 +257,6 @@ class VectorsMixin:
                 self._drain_remaining_ts = time.monotonic()
             else:
                 stats["remaining"] = self._drain_last_remaining
-        finally:
-            if got:
-                try:
-                    self._exec("SELECT RELEASE_LOCK('brain_vector_drain')")
-                except Exception:  # noqa: BLE001
-                    pass
         return stats
 
     def _query_embedding(self, query: str, *, timeout: Optional[float] = None) -> list[float]:
@@ -304,7 +295,9 @@ class VectorsMixin:
         marks = ", ".join(["%s"] * len(ids))
         sql = ("SELECT id, kind, memory_type, content, tags, importance, source, session_id, machine, agent, "
                "created_at, updated_at, access_count, last_accessed_at, expires_at "
-               f"FROM brain_memories WHERE active = 1 AND superseded_by IS NULL AND id IN ({marks}) ")
+               "FROM brain_memories WHERE active = 1 AND superseded_by IS NULL "
+               "AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) "
+               f"AND id IN ({marks}) ")
         params: list = list(ids)
         if kind:
             sql += "AND kind = %s "
@@ -349,14 +342,13 @@ class VectorsMixin:
                 w_graph = 0.0
             if w_graph > 0:
                 try:
-                    graph = self.graph_search_memories(query, limit=max(pool, 12))
+                    graph = self.graph_search_memories(
+                        query, limit=max(pool, 12), kind=kind, agent=agent)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("atbrains: 图谱召回失败（忽略）: %s", str(exc)[:160])
                     graph = []
-        if not vec and not graph:
-            for m in kw:
-                m.setdefault("via", "kw")
-            return kw
+        if not kw and not vec and not graph:
+            return []
         k = float(self.cfg.get("vector_rrf_k") or 60)
         scores: dict[int, float] = {}
         items: dict[int, dict] = {}

@@ -29,6 +29,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${ATBRAINS_REDIS_PASSWORD:-change-me-redis}
     command:
       - redis-server
       - --appendonly
@@ -41,7 +43,7 @@ services:
       # Redis AOF / RDB 持久化目录（可通过 .env 修改为宿主机任意路径，如 /root/redis）
       - ${ATBRAINS_REDIS_DATA_DIR:-./data/redis}:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${ATBRAINS_REDIS_PASSWORD:-change-me-redis}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 10

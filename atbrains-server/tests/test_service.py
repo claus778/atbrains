@@ -558,6 +558,88 @@ class HttpAndMcpServiceTest(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertTrue(rm["removed"])
 
+                # create_only=True 防止同名令牌被静默覆写（返回 409）
+                code, dup_ok = self._req(
+                    p, "POST", "/v1/admin/tokens",
+                    {"name": "dup|hermes", "client": "hermes", "create_only": True},
+                    hdr_console,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(dup_ok["name"], "dup|hermes")
+                code, dup_conflict = self._req(
+                    p, "POST", "/v1/admin/tokens",
+                    {"name": "dup|hermes", "client": "hermes", "create_only": True},
+                    hdr_console,
+                )
+                self.assertEqual(code, 409)
+                self.assertIs(dup_conflict.get("ok"), False)
+
+                # MCP 会话 ID 在 initialize 后保持稳定 + DELETE /mcp 必须鉴权
+                import http.client
+                conn = http.client.HTTPConnection("127.0.0.1", p, timeout=5)
+                try:
+                    conn.request(
+                        "POST", "/mcp",
+                        body=json.dumps({"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {}}),
+                        headers={**hdr_agent, "Content-Type": "application/json"},
+                    )
+                    r1 = conn.getresponse()
+                    r1.read()
+                    sid1 = r1.getheader("Mcp-Session-Id")
+                    self.assertTrue(sid1)
+                    conn.request(
+                        "POST", "/mcp",
+                        body=json.dumps({"jsonrpc": "2.0", "id": 11, "method": "ping"}),
+                        headers={**hdr_agent, "Content-Type": "application/json", "Mcp-Session-Id": sid1},
+                    )
+                    r2 = conn.getresponse()
+                    r2.read()
+                    self.assertEqual(r2.getheader("Mcp-Session-Id"), sid1)
+
+                    conn.request("DELETE", "/mcp")
+                    r3 = conn.getresponse()
+                    r3.read()
+                    self.assertEqual(r3.status, 401)
+                    conn.request("DELETE", "/mcp", headers=hdr_agent)
+                    r4 = conn.getresponse()
+                    r4.read()
+                    self.assertEqual(r4.status, 200)
+
+                    # Transfer-Encoding: chunked POST 正常解码
+                    chunk_payload = json.dumps({"light": True}).encode("utf-8")
+                    chunked = f"{len(chunk_payload):x}\r\n".encode("ascii") + chunk_payload + b"\r\n0\r\n\r\n"
+                    conn.request(
+                        "POST", "/v1/memory/status",
+                        body=chunked,
+                        headers={**hdr_agent, "Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+                    )
+                    r5 = conn.getresponse()
+                    r5_body = json.loads(r5.read().decode("utf-8"))
+                    self.assertEqual(r5.status, 200)
+                    self.assertTrue(r5_body["ok"])
+
+                    # 控制台 HTML 携带 CSP 与安全头，且检索输出已转义防 XSS
+                    conn.request("GET", "/")
+                    r6 = conn.getresponse()
+                    html = r6.read().decode("utf-8")
+                    self.assertEqual(r6.status, 200)
+                    self.assertIn("Content-Security-Policy", dict(r6.getheaders()))
+                    self.assertEqual(r6.getheader("X-Frame-Options"), "DENY")
+                    self.assertEqual(r6.getheader("X-Content-Type-Options"), "nosniff")
+                    self.assertIn("esc(`#${m.id}", html)
+                finally:
+                    conn.close()
+
+                # 非可信公网对端不能伪造 X-Real-IP
+                svc.record_activity(
+                    svc.tokens.authorize(hdr_agent),  # type: ignore[arg-type]
+                    channel="v1",
+                    headers={"X-Real-IP": "1.2.3.4", "X-Forwarded-For": "5.6.7.8"},
+                    path="/v1/memory/status",
+                    remote_ip="203.0.113.99",
+                )
+                self.assertEqual(svc._activity["macbook|codex"]["last_ip"], "203.0.113.99")
+
                 # 畸形 JSON 必须报 400 invalid json，而不是静默变空对象
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{p}/v1/memory/remember",

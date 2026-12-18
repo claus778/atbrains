@@ -1,6 +1,7 @@
 """结论蒸馏：把对话轮次交给 LLM 提炼成长期结论。"""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import logging
 from datetime import datetime
 from datetime import timedelta
@@ -228,15 +229,12 @@ class DistillMixin:
             return result
 
         # 3) dry-run：不取锁、不写库、水位不动，但仍然跑真实提取 + 对账。
-        lock_held = False
-        if not dry_run:
-            got = self._exec("SELECT GET_LOCK('brain_distill', 0) AS got", fetch=True)
-            if not (got and got[0].get("got")):
+        lock_ctx = nullcontext(True) if dry_run else self._advisory_lock("brain_distill", 0)
+        with lock_ctx as got:
+            if not dry_run and not got:
                 logger.debug("atbrains: 蒸馏跳过（另一进程正在蒸馏）")
                 result["reason"] = "locked"
                 return result
-            lock_held = True
-        try:
             try:
                 candidates = self._distill_extract(rows)
             except Exception as exc:  # noqa: BLE001
@@ -292,12 +290,6 @@ class DistillMixin:
                         len(added_ids), len(updated_ids), result["skipped"],
                         len(rows), rows[0]["id"], rows[-1]["id"])
             return result
-        finally:
-            if lock_held:
-                try:
-                    self._exec("SELECT RELEASE_LOCK('brain_distill')")
-                except Exception:  # noqa: BLE001
-                    pass
 
     def _distill_extract(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """调用 LLM 从一批轮次中提取结论；任何解析失败都抛 BrainError（调用方只计数不推水位）。"""
@@ -351,10 +343,23 @@ class DistillMixin:
                 tags = [str(t).strip() for t in tags_raw if str(t).strip()]
             elif isinstance(tags_raw, str):
                 tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+            raw_slot = item.get("slot")
+            slot_val: Optional[dict[str, str]] = None
+            if isinstance(raw_slot, dict):
+                s_sub = str(raw_slot.get("subject") or "").strip()
+                s_pred = str(raw_slot.get("predicate") or "").strip()
+                s_val = str(raw_slot.get("value") or "").strip()
+                if (
+                    s_sub and s_pred and s_val
+                    and len(s_sub) <= 60 and len(s_pred) <= 24 and len(s_val) <= 120
+                    and s_val.count("。") <= 1 and len(s_val.split("，")) <= 3
+                ):
+                    slot_val = {"subject": s_sub[:191], "predicate": s_pred[:96], "value": s_val[:2000]}
             out.append({
                 "content": content, "kind": kind, "importance": imp,
                 "tags": ",".join(tags[:3])[:255],
                 "evidence_turn_ids": item.get("evidence_turn_ids") or [],
+                "slot": slot_val,
             })
             if len(out) >= max_items:
                 break
@@ -363,17 +368,15 @@ class DistillMixin:
     def _distill_llm_chat(self, messages: list[dict[str, str]]) -> str:
         """POST {base}/chat/completions；必须复用 _http_json（默认 UA 是 CommandCode 前置的刚需）。
 
-        key 支持多候选：`distill_api_key` + `distill_api_key_fallbacks`（逗号分隔的环境变量名）。
-        401/403 视为「这把 key 废了」→ 自动换下一把；其它错误直接抛。历史教训：CommandCode 轮换
-        key 后主变量会被留成死值，而系统里往往还有一把能用的（2026-10-29 实测主键 401、备用键 200），
-        没有回退就只能眼睁睁看着蒸馏持续失败。
+        key 支持多候选：`distill_api_key` + `distill_api_key_fallbacks`（逗号分隔的备用密钥值）。
+        401/403 视为「这把 key 废了」→ 自动换下一把；其它错误直接抛。
         """
         cfg = self.cfg
         names = [str(cfg.get("distill_api_key") or "").strip()]
         names += [x.strip() for x in str(cfg.get("distill_api_key_fallbacks") or "").split(",") if x.strip()]
         keys = list(dict.fromkeys(n for n in names if n))
         if not keys:
-            raise BrainError("蒸馏 API key 缺失（请设置 ATBRAINS_DISTILL_API_KEY 或 OPENAI_API_KEY）")
+            raise BrainError("蒸馏 API key 缺失（请设置 ATBRAINS_DISTILL_API_KEY）")
         url = str(cfg.get("distill_api_base_url") or "").rstrip("/") + "/chat/completions"
         payload = {
             "model": str(cfg.get("distill_api_model") or ""),
@@ -385,24 +388,24 @@ class DistillMixin:
         }
         status, data, used = 0, {}, ""
         last_exc: Optional[BaseException] = None
-        for name in keys:
+        for key_val in keys:
             try:
                 status, data = self._http_json(
-                    "POST", url, headers={"Authorization": f"Bearer {name}"}, payload=payload,
+                    "POST", url, headers={"Authorization": f"Bearer {key_val}"}, payload=payload,
                     timeout=float(cfg.get("distill_api_timeout") or 120))
             except BrainHTTPError as exc:
                 last_exc = exc
                 if exc.code in (401, 403):
-                    logger.warning("atbrains: 蒸馏 key 鉴权失败（HTTP %s），换下一个候选择试", exc.code)
-                continue
+                    logger.warning("atbrains: 蒸馏 key 鉴权失败（HTTP %s），换下一个候选重试", exc.code)
+                    continue
+                raise BrainError(f"蒸馏 API 请求失败: {str(exc)[:200]}") from exc
             except Exception as exc:  # noqa: BLE001
-                last_exc = exc
-                continue
+                raise BrainError(f"蒸馏 API 请求失败: {str(exc)[:200]}") from exc
             if int(status) in (401, 403):
-                logger.warning("atbrains: 蒸馏 key 鉴权失败（HTTP %s），换下一个候选择试", status)
+                logger.warning("atbrains: 蒸馏 key 鉴权失败（HTTP %s），换下一个候选重试", status)
                 last_exc = BrainError(f"蒸馏 API 返回 HTTP {status}")
                 continue
-            used = name
+            used = key_val
             break
         if not used:
             raise BrainError(f"蒸馏 API 请求失败: {str(last_exc)[:200]}")
@@ -647,6 +650,8 @@ class DistillMixin:
                         "UPDATE brain_memories SET superseded_by = %s, superseded_at = %s, "
                         "updated_at = updated_at WHERE id = %s AND active = 1",
                         (int(new_id), now_txt, int(it["target_id"])))
+                    self._invalidate_caches(vec_dirty=True)
+                    self._wake_drainer()
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("atbrains: 标记旧记忆取代失败（新记忆已写入）: %s", str(exc)[:200])
             # 知识层：带 slot 的结论同时写进 brain_claims —— 同槽位只递增 revision、老值自动封版，

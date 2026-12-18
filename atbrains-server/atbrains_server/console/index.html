@@ -161,6 +161,34 @@ textarea{width:100%;min-height:100px;resize:vertical}
 .protect-box .pb-title{font-size:13px;font-weight:500;color:var(--fg)}
 .protect-box .pb-desc{font-size:12px;color:var(--muted)}
 .name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ep-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow)}
+.ep-item{display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border-radius:10px;background:var(--surface-sub);border:1px solid var(--line);font-size:12.5px}
+.ep-item .ep-lbl{color:var(--muted);font-weight:500}
+.ep-item code{font-size:12px;color:var(--fg);user-select:all}
+.tok-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.tok-stat{background:var(--surface);border:1.5px solid var(--line);border-radius:var(--r-md);padding:14px 16px;cursor:pointer;text-align:left;transition:all .14s ease;display:flex;flex-direction:column;gap:4px}
+.tok-stat:hover{border-color:var(--line-strong);transform:translateY(-1px);box-shadow:0 6px 18px rgba(0,0,0,.05)}
+.tok-stat.active{border-color:var(--blue);background:var(--blue-bg)}
+.tok-stat .ts-lbl{font-size:12px;color:var(--muted);font-weight:500}
+.tok-stat .ts-val{font-size:24px;font-weight:700;letter-spacing:-.025em;line-height:1.15;color:var(--fg)}
+.tok-stat .ts-sub{font-size:11.5px;color:var(--dim)}
+.batch-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;border-radius:var(--r-sm);background:var(--blue-bg);border:1px solid rgba(0,113,227,.22);font-size:13px}
+.snip-tabs{display:inline-flex;background:#e8e8ed;border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.snip-tabs button{background:transparent;border:none;border-radius:7.5px;padding:5px 11px;font-size:12px;font-weight:500;color:var(--fg2);cursor:pointer;transition:.14s}
+.snip-tabs button.active{background:#fff;color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.pw-wrap{position:relative;display:flex;align-items:center}
+.pw-wrap input{width:100%;padding-right:42px}
+.pw-wrap .pw-toggle{position:absolute;right:8px;background:none;border:none;cursor:pointer;color:var(--muted);font-size:13px;padding:4px 6px;border-radius:6px}
+.pw-wrap .pw-toggle:hover{background:rgba(0,0,0,.06);color:var(--fg)}
+.adv-box{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line-strong);display:flex;flex-direction:column;gap:12px}
+.filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.filter-left{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.filter-right{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chk-cell{width:34px;text-align:center}
+.chk-cell input{width:15px;height:15px;accent-color:var(--blue);cursor:pointer}
+.verify-res{font-size:12.5px;padding:8px 12px;border-radius:var(--r-sm);display:flex;align-items:center;gap:8px}
+.verify-res.ok{background:var(--ok-bg);color:var(--ok)}
+.verify-res.err{background:var(--err-bg);color:var(--err)}
 
 .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-md)}
 table{width:100%;border-collapse:collapse;font-size:13px;background:#fff}
@@ -220,6 +248,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
 
 @media(max-width:980px){
   .g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tok-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
   .brand-ver{display:none}
 }
 @media(max-width:720px){
@@ -228,7 +257,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
   .nav-links{order:3;width:100%;overflow-x:auto;padding-bottom:2px}
   .wrap{padding:20px 14px 48px}
   .hero h1{font-size:24px}
-  .g4,.g3,.g2,.kv{grid-template-columns:1fr}
+  .g4,.g3,.g2,.kv,.tok-stats{grid-template-columns:1fr}
 }
 </style>
 </head>
@@ -320,14 +349,41 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     <div class="hero">
       <div>
         <h1>接入与令牌</h1>
-        <p>为每个客户端与节点签发独立 Bearer Token，自动绑定 <span class="mono">machine | agent</span> 身份与客户端类型</p>
+        <p>一站式签发、轮换、保护与吊销 Bearer Token，自动绑定 <span class="mono">machine | agent</span> 身份与权限角色</p>
+      </div>
+      <div class="hero-act">
+        <button class="btn" id="btn-toggle-issue">收起签发面板</button>
       </div>
     </div>
 
-    <div class="card">
+    <div class="ep-bar" id="ep-bar">
+      <span class="small muted" style="font-weight:600">服务接入地址</span>
+      <div class="ep-item">
+        <span class="ep-lbl">HTTP API</span>
+        <code id="ep-base">-</code>
+        <button class="btn sm ghost" data-copy-ep="base" title="复制基础地址">复制</button>
+      </div>
+      <div class="ep-item">
+        <span class="ep-lbl">MCP Streamable HTTP</span>
+        <code id="ep-mcp">-</code>
+        <button class="btn sm ghost" data-copy-ep="mcp" title="复制 MCP 地址">复制</button>
+      </div>
+      <div class="ep-item">
+        <span class="ep-lbl">Health</span>
+        <code id="ep-health">-</code>
+        <button class="btn sm ghost" data-copy-ep="health" title="复制健康检查地址">复制</button>
+      </div>
+    </div>
+
+    <div class="tok-stats" id="tok-stats"></div>
+
+    <div class="card" id="issue-card">
       <div class="card-hd">
-        <h2>签发独立令牌</h2>
-        <span class="sub">令牌标识预览：<code id="name-preview" style="color:var(--blue-fg);font-weight:600">host|hermes</code></span>
+        <h2>快速签发访问令牌</h2>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="sub">标识预览：<code id="name-preview" style="color:var(--blue-fg);font-weight:600">host|hermes</code></span>
+          <span class="badge b-dim" id="role-preview">agent</span>
+        </div>
       </div>
       <div class="chips" id="client-picker"></div>
       <div class="form-row">
@@ -343,50 +399,113 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
           <label>Agent 标识 (agent)</label>
           <input id="f-agent" placeholder="如 hermes / codex">
         </div>
-        <div class="field grow">
-          <label>自定义名称（可选，留空自动拼 machine|agent）</label>
-          <input id="f-name" placeholder="留空自动生成">
+        <div class="field" style="min-width:130px">
+          <label>权限角色 (role)</label>
+          <select id="f-role">
+            <option value="agent" selected>普通客户端 (agent)</option>
+            <option value="admin">管理员 (admin)</option>
+          </select>
         </div>
         <div class="field grow">
           <label>备注（可选）</label>
           <input id="f-note" placeholder="如 生产环境 / 客厅主力机">
         </div>
+        <label class="switch" style="padding:8px 4px" title="开启后防止在控制台误删该令牌">
+          <input type="checkbox" id="f-protected"> 防误删保护
+        </label>
+        <button type="button" class="btn ghost sm" id="btn-issue-adv">高级选项 ▾</button>
         <button class="btn pri" id="btn-issue">签发令牌</button>
+      </div>
+      <div class="adv-box hidden" id="issue-adv-box">
+        <div class="form-row">
+          <div class="field grow">
+            <label>自定义令牌标识名（可选，留空自动拼 machine|agent）</label>
+            <input id="f-name" placeholder="留空自动生成">
+          </div>
+          <div class="field grow">
+            <div class="label-row">
+              <label>初始自定义属性（可选）</label>
+              <button type="button" class="link-btn" id="f-add-attr">+ 添加属性</button>
+            </div>
+            <div class="attr-list" id="f-attrs-list"></div>
+          </div>
+        </div>
       </div>
     </div>
 
     <div id="secret-panel" class="secret-card hidden">
       <div class="card-hd" style="margin-bottom:0">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <span class="badge b-ok">仅展示一次</span>
+          <span class="badge b-ok">明文仅展示一次</span>
           <h2 id="secret-title">已签发令牌</h2>
         </div>
-        <div class="act-grp">
+        <div class="act-grp" style="flex-wrap:wrap">
           <button class="btn sm pri" id="btn-copy-tok">复制令牌</button>
-          <button class="btn sm" id="btn-copy-snip">复制客户端配置</button>
+          <button class="btn sm" id="btn-copy-bearer">复制 Bearer 头</button>
+          <button class="btn sm" id="btn-copy-snip">复制配置</button>
+          <button class="btn sm" id="btn-dl-env">下载 .env</button>
+          <button class="btn sm ok" id="btn-verify-tok">在线验证</button>
           <button class="btn sm ghost" id="btn-close-secret">关闭</button>
         </div>
       </div>
       <div class="secret-bar">
         <span class="badge b-blue" id="secret-client">-</span>
+        <span class="badge b-dim" id="secret-role">agent</span>
         <span class="mono small muted" id="secret-name">-</span>
         <code id="secret-val"></code>
+      </div>
+      <div id="secret-verify-out" class="verify-res hidden"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div class="snip-tabs" id="secret-snip-tabs">
+          <button type="button" data-snip="recommended" class="active">客户端推荐</button>
+          <button type="button" data-snip="mcp">MCP JSON</button>
+          <button type="button" data-snip="env">环境变量 (.env)</button>
+          <button type="button" data-snip="sdk">Python SDK</button>
+          <button type="button" data-snip="curl">cURL</button>
+        </div>
+        <span class="small dim">按需切换客户端配置格式，一键复制即可接入</span>
       </div>
       <pre class="code" id="secret-snip"></pre>
     </div>
 
     <div class="card">
       <div class="card-hd">
-        <h2>已签发令牌与连接状态</h2>
-        <div class="form-row" style="gap:8px">
+        <h2>全部访问令牌与连接状态</h2>
+        <div class="seg" id="role-seg">
+          <button data-rf="all" class="active">全部</button>
+          <button data-rf="agent">客户端 (agent)</button>
+          <button data-rf="admin">管理员 (admin)</button>
+        </div>
+      </div>
+      <div class="filter-bar">
+        <div class="filter-left">
+          <div class="pills" id="status-filters"></div>
           <div class="pills" id="client-filters"></div>
-          <input id="tok-q" placeholder="搜索名称 / 主机 / 属性 / IP" style="width:220px">
+        </div>
+        <div class="filter-right">
+          <select id="tok-sort" title="排序方式" style="padding:6px 10px;font-size:12.5px">
+            <option value="default">默认排序</option>
+            <option value="active">最近活跃优先</option>
+            <option value="requests">请求数降序</option>
+            <option value="name">名称 A-Z</option>
+          </select>
+          <input id="tok-q" placeholder="搜索名称 / 主机 / 备注 / 属性 / IP（按 / 聚焦）" style="width:260px">
+        </div>
+      </div>
+      <div class="batch-bar hidden" id="tok-batch-bar">
+        <span>已选择 <b id="tok-sel-cnt">0</b> 个令牌</span>
+        <div class="act-grp">
+          <button class="btn sm" id="btn-batch-prot-on">批量开启保护</button>
+          <button class="btn sm" id="btn-batch-prot-off">批量关闭保护</button>
+          <button class="btn sm err" id="btn-batch-revoke">批量撤销</button>
+          <button class="btn sm ghost" id="btn-batch-clear">取消选择</button>
         </div>
       </div>
       <div class="tbl-wrap">
         <table>
           <thead>
             <tr>
+              <th class="chk-cell"><input type="checkbox" id="tok-chk-all" title="全选当前筛选结果"></th>
               <th>状态</th>
               <th>客户端</th>
               <th>身份 (machine | agent)</th>
@@ -588,8 +707,14 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2a7 7 0 0 1 7 7c0 2.5-1.3 4.7-3.3 6l-.7 3H9l-.7-3A7 7 0 0 1 12 2Z"/><path d="M9 21h6"/></svg>
     </div>
     <h2>登录 atbrains</h2>
-    <p>输入容器启动日志输出的控制台 Token（<span class="mono">.token</span>）</p>
-    <input id="auth-input" type="password" placeholder="粘贴控制台令牌…" autocomplete="current-password" required>
+    <p>输入控制台口令（<span class="mono">data/server/.token</span>）或任意 <span class="mono">admin</span> 令牌</p>
+    <div class="pw-wrap">
+      <input id="auth-input" type="password" placeholder="粘贴控制台口令或 admin 令牌…" autocomplete="current-password" required>
+      <button type="button" class="pw-toggle" id="auth-eye" title="显示/隐藏口令">显示</button>
+    </div>
+    <label class="switch" style="justify-content:center">
+      <input type="checkbox" id="auth-remember" checked> 在此浏览器记住登录（不勾选则关闭标签页自动清除）
+    </label>
     <div id="auth-err" class="small" style="color:var(--err);min-height:18px"></div>
     <button class="btn pri" id="auth-submit" type="submit">继续</button>
   </form>
@@ -623,17 +748,39 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     {id:"cursor",      label:"Cursor",      cls:"b-blue",   color:"#2563eb", defAgent:"cursor"},
     {id:"python-sdk",  label:"Python SDK",  cls:"b-teal",   color:"#0e7490", defAgent:"sdk"},
     {id:"mcp",         label:"MCP",         cls:"b-violet", color:"#6d28d9", defAgent:"mcp"},
+    {id:"admin",       label:"Admin",       cls:"b-err",    color:"#d70015", defAgent:"admin"},
     {id:"custom",      label:"Custom",      cls:"b-dim",    color:"#6e6e73", defAgent:"custom"},
   ];
   const CLIENT_MAP = Object.fromEntries(CLIENTS.map(c => [c.id, c]));
 
+  function loadStoredToken() {
+    try {
+      return sessionStorage.getItem(LS_KEY) || localStorage.getItem(LS_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+  function persistToken(tok, remember) {
+    try {
+      localStorage.removeItem(LS_KEY);
+      sessionStorage.removeItem(LS_KEY);
+      if (tok) (remember ? localStorage : sessionStorage).setItem(LS_KEY, tok);
+    } catch {}
+  }
+
   const state = {
-    token: localStorage.getItem(LS_KEY) || "",
+    token: loadStoredToken(),
     tab: "overview",
     dataSub: "memories",
     selectedClient: "hermes",
+    roleFilter: "all",
+    statusFilter: "all",
     clientFilter: "all",
+    tokSort: "default",
+    selectedTokens: new Set(),
+    secretTab: "recommended",
     overview: null,
+    allTokens: [],
     tokens: [],
     onlineTtlSec: 300,
     tokensLoadedAt: 0,
@@ -807,12 +954,23 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 || res.status === 403) {
       showAuth(data.error || "令牌无效或权限不足（需要 .token 或 admin 令牌）");
-      throw new Error(data.error || "unauthorized");
+      const err = new Error(data.error || "unauthorized");
+      err.status = res.status;
+      throw err;
     }
     if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
     }
     return data;
+  }
+
+  function renderEndpoints() {
+    const base = location.origin;
+    $("#ep-base").textContent = base;
+    $("#ep-mcp").textContent = `${base}/mcp`;
+    $("#ep-health").textContent = `${base}/v1/health`;
   }
 
   function renderClientPicker() {
@@ -828,25 +986,20 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     const custom = $("#f-name").value.trim();
     const mach = $("#f-machine").value.trim();
     const ag = $("#f-agent").value.trim() || (CLIENT_MAP[state.selectedClient]?.defAgent || "agent");
+    const role = $("#f-role").value || "agent";
     $("#name-preview").textContent = custom || (mach ? `${mach}|${ag}` : ag);
+    const rp = $("#role-preview");
+    rp.textContent = role === "admin" ? "admin 管理员" : "agent 客户端";
+    rp.className = "badge " + (role === "admin" ? "b-err" : "b-dim");
   }
 
-  function buildSnippet(info) {
+  function buildSnippet(info, mode = "recommended") {
     const base = location.origin;
-    const tok = info.token;
+    const tok = info.token || "<YOUR_TOKEN>";
     const c = (info.client || "custom").toLowerCase();
     const mach = info.machine || "host";
     const ag = info.agent || c;
-    if (c === "hermes") {
-      return `# 方式 A（推荐，一行命令自动写入并校验连通性）\nhermes atbrains-memory tokset "${tok}" --url "${base}"\n\n# 方式 B（手动编辑配置文件）\n# ~/.hermes/atbrains.json → {"service_url": "${base}"}\n# ~/.hermes/.env          → ATBRAINS_TOKEN=${tok}`;
-    }
-    if (c === "astrbot") {
-      return `# 方式 A：AstrBot 插件配置面板填入 base_url 与 token\n# 方式 B：命令行写入 ~/.config/atbrains/client.json + .env\npython3 clients/astrbot-atbrains/main.py --tokset "${tok}" --url "${base}"\n\n# 或环境变量（身份绑定: ${mach} | ${ag}）\nATBRAINS_URL=${base}\nATBRAINS_TOKEN=${tok}`;
-    }
-    if (c === "dsh") {
-      return `# 方式 A：在 DSH 对话中直接运行命令（无需重启）\n/atbrains tokset ${tok} ${base}\n\n# 方式 B：环境变量 + cordis.patch.yml\nexport ATBRAINS_MCP_TOKEN="${tok}"\n# baseUrl: "${base}"`;
-    }
-    if (c === "claude-code" || c === "codex" || c === "cursor" || c === "mcp") {
+    if (mode === "mcp") {
       return JSON.stringify({
         mcpServers: {
           atbrains: {
@@ -859,19 +1012,54 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
         },
       }, null, 2);
     }
-    if (c === "python-sdk") {
-      return `from atbrains_client import AtbrainsClient\n\nclient = AtbrainsClient(\n    base_url="${base}",\n    token="${tok}",\n)\nprint(client.status())`;
+    if (mode === "env") {
+      return `# atbrains 接入环境变量 (${info.name || `${mach}|${ag}`})\nATBRAINS_URL=${base}\nATBRAINS_TOKEN=${tok}\nATBRAINS_CLIENT=${c}`;
     }
-    return `curl -sS -X POST "${base}/v1/memory/status" \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "X-Atbrains-Client: ${c}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"light": true}'`;
+    if (mode === "sdk") {
+      return `from atbrains_client import AtbrainsClient\n\nclient = AtbrainsClient(\n    base_url="${base}",\n    token="${tok}",\n    client_name="${c}",\n)\nprint(client.verify())`;
+    }
+    if (mode === "curl") {
+      return `curl -sS -X POST "${base}/v1/memory/status" \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "X-Atbrains-Client: ${c}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"light": true}'`;
+    }
+    if (c === "hermes") {
+      return `# 方式 A（推荐，一行命令自动写入并校验连通性）\nhermes atbrains-memory tokset "${tok}" --url "${base}"\n\n# 方式 B（手动编辑配置文件）\n# ~/.hermes/atbrains.json → {"service_url": "${base}"}\n# ~/.hermes/.env          → ATBRAINS_TOKEN=${tok}`;
+    }
+    if (c === "astrbot") {
+      return `# 方式 A：AstrBot 插件配置面板填入 base_url 与 token\n# 方式 B：命令行写入 ~/.config/atbrains/client.json + .env\npython3 clients/astrbot-atbrains/main.py --tokset "${tok}" --url "${base}"\n\n# 或环境变量（身份绑定: ${mach} | ${ag}）\nATBRAINS_URL=${base}\nATBRAINS_TOKEN=${tok}`;
+    }
+    if (c === "dsh") {
+      return `# 方式 A：在 DSH 对话中直接运行命令（无需重启）\n/atbrains tokset ${tok} ${base}\n\n# 方式 B：环境变量 + cordis.patch.yml\nexport ATBRAINS_MCP_TOKEN="${tok}"\n# baseUrl: "${base}"`;
+    }
+    if (c === "claude-code" || c === "codex" || c === "cursor" || c === "mcp") {
+      return buildSnippet(info, "mcp");
+    }
+    if (c === "python-sdk") {
+      return buildSnippet(info, "sdk");
+    }
+    if (c === "admin" || info.role === "admin") {
+      return `# 管理员 API 示例（也可直接登录本控制台）\ncurl -sS "${base}/v1/admin/overview" \\\n  -H "Authorization: Bearer ${tok}"\n\n# 环境变量\nATBRAINS_URL=${base}\nATBRAINS_TOKEN=${tok}`;
+    }
+    return buildSnippet(info, "curl");
+  }
+
+  function renderSecretSnippet() {
+    if (!state.lastSecret) return;
+    $$("#secret-snip-tabs button").forEach(b => b.classList.toggle("active", b.dataset.snip === state.secretTab));
+    $("#secret-snip").textContent = buildSnippet(state.lastSecret, state.secretTab);
   }
 
   function showSecret(info, actionLabel) {
     state.lastSecret = info;
+    state.secretTab = "recommended";
     $("#secret-title").textContent = `${actionLabel}：${info.name}`;
     $("#secret-client").textContent = (CLIENT_MAP[info.client]?.label) || info.client || "custom";
+    const sr = $("#secret-role");
+    sr.textContent = info.role === "admin" ? "admin" : "agent";
+    sr.className = "badge " + (info.role === "admin" ? "b-err" : "b-dim");
     $("#secret-name").textContent = `${info.machine || "-"} | ${info.agent || "-"}`;
     $("#secret-val").textContent = info.token;
-    $("#secret-snip").textContent = buildSnippet(info);
+    $("#secret-verify-out").classList.add("hidden");
+    renderSecretSnippet();
     $("#secret-panel").classList.remove("hidden");
     $("#secret-panel").scrollIntoView({behavior: "smooth", block: "nearest"});
   }
@@ -905,7 +1093,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     $("#d-qd").className = "dot " + (qs.ok ? "ok" : (qs.err ? "err" : "warn"));
     const allOk = ping.mariadb && ping.redis && qs.ok;
     $("#health-txt").textContent = allOk ? "正常" : "异常";
-    $("#cnt-tokens").textContent = String((state.tokens || []).length);
+    $("#cnt-tokens").textContent = String((state.allTokens || []).length);
     $("#cnt-mem").textContent = String(ov.stats?.mysql?.memories_active ?? "-");
   }
 
@@ -1003,33 +1191,116 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     }).join("") : `<tr><td colspan="6" class="empty">暂无已签发令牌，点击右上角「签发 Agent 令牌」开始接入</td></tr>`;
   }
 
+  function tokenStatusKey(t) {
+    return t.status || (t.online ? "online" : ((t.last_seen || t.requests) ? "offline" : "never"));
+  }
+
+  function getFilteredTokens() {
+    const all = state.allTokens || [];
+    const q = ($("#tok-q").value || "").trim().toLowerCase();
+    const list = all.filter(t => {
+      if (state.roleFilter !== "all" && (t.role || "agent") !== state.roleFilter) return false;
+      if (state.statusFilter !== "all" && tokenStatusKey(t) !== state.statusFilter) return false;
+      if (state.clientFilter !== "all" && (t.client || "unknown") !== state.clientFilter) return false;
+      if (!q) return true;
+      const attrParts = Object.entries(t.attrs || {}).flatMap(([k, v]) => [k, v]);
+      return [t.name, t.machine, t.agent, t.client, t.role, t.note, t.last_ip, t.last_ua, ...attrParts]
+        .some(x => String(x || "").toLowerCase().includes(q));
+    });
+    if (state.tokSort === "active") {
+      list.sort((a, b) => (Number(b.online) - Number(a.online)) || ((b.last_ts || 0) - (a.last_ts || 0)) || a.name.localeCompare(b.name));
+    } else if (state.tokSort === "requests") {
+      list.sort((a, b) => ((b.requests || 0) - (a.requests || 0)) || ((b.last_ts || 0) - (a.last_ts || 0)));
+    } else if (state.tokSort === "name") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return list;
+  }
+
+  function updateBatchBar() {
+    const existingNames = new Set((state.allTokens || []).map(t => t.name));
+    for (const n of Array.from(state.selectedTokens)) {
+      if (!existingNames.has(n)) state.selectedTokens.delete(n);
+    }
+    const cnt = state.selectedTokens.size;
+    $("#tok-sel-cnt").textContent = String(cnt);
+    $("#tok-batch-bar").classList.toggle("hidden", cnt === 0);
+  }
+
   function renderTokens() {
-    const toks = state.tokens || [];
-    const allClients = Array.from(new Set(toks.map(t => t.client || "unknown"))).sort();
+    const all = state.allTokens || [];
+    const onlineCnt = all.filter(t => tokenStatusKey(t) === "online").length;
+    const offlineCnt = all.filter(t => tokenStatusKey(t) === "offline").length;
+    const neverCnt = all.filter(t => tokenStatusKey(t) === "never").length;
+    const adminCnt = all.filter(t => t.role === "admin").length;
+    const protCnt = all.filter(t => t.protected).length;
+
+    $("#tok-stats").innerHTML = `
+      <button type="button" class="tok-stat ${state.roleFilter === "all" && state.statusFilter === "all" ? "active" : ""}" data-kpi="all">
+        <span class="ts-lbl">全部令牌</span>
+        <span class="ts-val num">${all.length}</span>
+        <span class="ts-sub">含 ${all.length - adminCnt} 客户端 · ${adminCnt} 管理员</span>
+      </button>
+      <button type="button" class="tok-stat ${state.statusFilter === "online" ? "active" : ""}" data-kpi="online">
+        <span class="ts-lbl">当前在线</span>
+        <span class="ts-val num" style="color:${onlineCnt ? "var(--ok)" : "var(--fg)"}">${onlineCnt}</span>
+        <span class="ts-sub">${Math.max(1, Math.round((state.onlineTtlSec || 300) / 60))} 分钟内活跃</span>
+      </button>
+      <button type="button" class="tok-stat ${state.statusFilter === "offline" ? "active" : ""}" data-kpi="offline">
+        <span class="ts-lbl">历史离线</span>
+        <span class="ts-val num">${offlineCnt}</span>
+        <span class="ts-sub">曾有请求记录</span>
+      </button>
+      <button type="button" class="tok-stat ${state.statusFilter === "never" ? "active" : ""}" data-kpi="never">
+        <span class="ts-lbl">从未接入</span>
+        <span class="ts-val num">${neverCnt}</span>
+        <span class="ts-sub">待配置或可清理</span>
+      </button>
+      <button type="button" class="tok-stat ${state.roleFilter === "admin" ? "active" : ""}" data-kpi="admin">
+        <span class="ts-lbl">管理员 / 受保护</span>
+        <span class="ts-val num">${adminCnt} <span style="font-size:13px;font-weight:500;color:var(--dim)">/ ${protCnt} 保护</span></span>
+        <span class="ts-sub">点击筛选 admin 令牌</span>
+      </button>
+    `;
+
+    $$("#role-seg button").forEach(b => b.classList.toggle("active", b.dataset.rf === state.roleFilter));
+
+    const roleScoped = all.filter(t => state.roleFilter === "all" || (t.role || "agent") === state.roleFilter);
+    const stCounts = {
+      all: roleScoped.length,
+      online: roleScoped.filter(t => tokenStatusKey(t) === "online").length,
+      offline: roleScoped.filter(t => tokenStatusKey(t) === "offline").length,
+      never: roleScoped.filter(t => tokenStatusKey(t) === "never").length,
+    };
+    $("#status-filters").innerHTML = [
+      ["all", `全部 (${stCounts.all})`],
+      ["online", `在线 (${stCounts.online})`],
+      ["offline", `离线 (${stCounts.offline})`],
+      ["never", `未接入 (${stCounts.never})`],
+    ].map(([k, lbl]) => `<button class="pill ${state.statusFilter === k ? "active" : ""}" data-sf="${k}">${lbl}</button>`).join("");
+
+    const allClients = Array.from(new Set(roleScoped.map(t => t.client || "unknown"))).sort();
     if (state.clientFilter !== "all" && !allClients.includes(state.clientFilter)) {
       state.clientFilter = "all";
     }
-    const pills = [`<button class="pill ${state.clientFilter === "all" ? "active" : ""}" data-cf="all">全部 (${toks.length})</button>`];
+    const pills = [`<button class="pill ${state.clientFilter === "all" ? "active" : ""}" data-cf="all">全部客户端</button>`];
     for (const c of allClients) {
-      const cnt = toks.filter(t => (t.client || "unknown") === c).length;
+      const cnt = roleScoped.filter(t => (t.client || "unknown") === c).length;
       const lbl = CLIENT_MAP[c]?.label || (c === "unknown" ? "未标记" : c);
       pills.push(`<button class="pill ${state.clientFilter === c ? "active" : ""}" data-cf="${esc(c)}">${esc(lbl)} (${cnt})</button>`);
     }
     $("#client-filters").innerHTML = pills.join("");
 
-    const q = ($("#tok-q").value || "").trim().toLowerCase();
-    const filtered = toks.filter(t => {
-      if (state.clientFilter !== "all" && (t.client || "unknown") !== state.clientFilter) return false;
-      if (!q) return true;
-      const attrParts = Object.entries(t.attrs || {}).flatMap(([k, v]) => [k, v]);
-      return [t.name, t.machine, t.agent, t.client, t.note, t.last_ip, t.last_ua, ...attrParts]
-        .some(x => String(x || "").toLowerCase().includes(q));
-    });
-
+    const filtered = getFilteredTokens();
     const memLookup = buildMemLookup();
     const tb = $("#tb-tokens");
+    const selectableNames = filtered.filter(t => !t.builtin).map(t => t.name);
+    const allChecked = selectableNames.length > 0 && selectableNames.every(n => state.selectedTokens.has(n));
+    $("#tok-chk-all").checked = allChecked;
+    updateBatchBar();
+
     if (!filtered.length) {
-      tb.innerHTML = `<tr><td colspan="8" class="empty">没有匹配的令牌</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="9" class="empty">没有匹配的令牌</td></tr>`;
       return;
     }
     tb.innerHTML = filtered.map(t => {
@@ -1039,9 +1310,12 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       const actInfo = (t.requests || t.last_seen)
         ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${chBadge}<span class="mono small">${esc(t.last_ip || "-")}</span><span class="muted small num">${t.requests || 0} 次</span></div><div class="small dim clip" style="max-width:210px;margin-top:2px" title="${esc((t.last_path || "") + " " + (t.last_ua || ""))}">${esc(t.last_path || "")} ${esc(t.last_ua || "")}</div>`
         : `<span class="dim">-</span>`;
-      const nameTags = t.protected
-        ? `<span class="badge b-dim" title="已开启防误删保护，需在编辑中关闭后才能撤销">已保护</span>`
-        : "";
+      const tags = [];
+      if (t.builtin) tags.push(`<span class="badge b-violet" title="系统内置核心管理员令牌，禁止删除或重命名">内置</span>`);
+      if (t.role === "admin") tags.push(`<span class="badge b-err" title="拥有 /v1/admin/* 全部管理权限">admin</span>`);
+      if (t.is_current) tags.push(`<span class="badge b-ok" title="当前控制台登录使用的令牌">当前</span>`);
+      if (t.protected) tags.push(`<span class="badge b-dim" title="已开启防误删保护，需先关闭保护才可撤销">已保护</span>`);
+      const nameTags = tags.join("");
       const noteHtml = t.note
         ? `<div class="small muted clip" style="max-width:260px;margin-top:2px" title="${esc(t.note)}">${esc(t.note)}</div>`
         : "";
@@ -1049,10 +1323,16 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       const attrsHtml = attrEntries.length
         ? `<div class="attr-tags">${attrEntries.map(([k, v]) => `<span class="attr-tag" title="${esc(v ? `${k}: ${v}` : k)}"><b>${esc(k)}</b>${v ? `: ${esc(v)}` : ""}</span>`).join("")}</div>`
         : "";
-      const revokeBtn = t.protected
-        ? `<button class="btn sm" disabled title="已开启防误删保护，请先在编辑中关闭保护后再撤销">受保护</button>`
-        : `<button class="btn sm err" data-act="revoke" data-name="${esc(t.name)}">撤销</button>`;
+      const revokeBtn = (t.builtin || t.is_current)
+        ? `<button class="btn sm" disabled title="${t.builtin ? "系统内置令牌禁止删除" : "不能撤销当前正在使用的管理员令牌"}">受保护</button>`
+        : (t.protected
+          ? `<button class="btn sm" disabled title="已开启防误删保护，请先在编辑或批量操作中关闭保护后再撤销">受保护</button>`
+          : `<button class="btn sm err" data-act="revoke" data-name="${esc(t.name)}">撤销</button>`);
+      const chkHtml = t.builtin
+        ? `<input type="checkbox" disabled title="系统内置令牌不可批量撤销">`
+        : `<input type="checkbox" class="tok-chk" data-name="${esc(t.name)}" ${state.selectedTokens.has(t.name) ? "checked" : ""}>`;
       return `<tr>
+        <td class="chk-cell">${chkHtml}</td>
         <td>${statusBadge(t)}</td>
         <td>${clientBadge(t.client)}</td>
         <td>
@@ -1067,6 +1347,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
         <td title="${esc(fmtTs(t.last_seen))}"><span class="small muted">${esc(fmtAgo(t.last_seen, t.ago_sec))}</span></td>
         <td>
           <div class="act-grp">
+            <button class="btn sm" data-act="guide" data-name="${esc(t.name)}" title="查看连接详情与客户端接入配置">接入</button>
             <button class="btn sm" data-act="edit" data-name="${esc(t.name)}">编辑</button>
             <button class="btn sm" data-act="mem" data-agent="${esc(t.agent)}" data-machine="${esc(t.machine)}">记忆</button>
             <button class="btn sm warn" data-act="rotate" data-name="${esc(t.name)}">轮换</button>
@@ -1139,7 +1420,8 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     state.overview = ov;
     state.onlineTtlSec = Number(tok.online_ttl_sec || 300);
     state.tokensLoadedAt = Date.now();
-    state.tokens = (tok.tokens || []).filter(t => t.role !== "admin");
+    state.allTokens = tok.tokens || [];
+    state.tokens = state.allTokens.filter(t => t.role !== "admin");
     renderHeaderHealth();
     renderOverview();
     renderTokens();
@@ -1288,12 +1570,100 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     refreshCurrent(false);
   }
 
+  function openTokenGuideModal(tokenName) {
+    const t = (state.allTokens || []).find(x => x.name === tokenName);
+    if (!t) return toast("未找到该令牌", "err");
+    let tab = "recommended";
+    const attrs = Object.entries(t.attrs || {});
+    const attrHtml = attrs.length
+      ? `<div class="attr-tags">${attrs.map(([k, v]) => `<span class="attr-tag"><b>${esc(k)}</b>${v ? `: ${esc(v)}` : ""}</span>`).join("")}</div>`
+      : `<span class="dim small">无</span>`;
+    openModal(
+      `令牌详情与接入指南 · ${t.name}`,
+      `<div class="edit-hint">
+        <span>出于安全设计，已有令牌明文无法再次查看；下方配置模板使用 <code>&lt;YOUR_TOKEN&gt;</code> 占位，可直接点右下角轮换生成真密钥。</span>
+        <span class="mono small">${esc(t.masked)}</span>
+      </div>
+      <div class="kv">
+        <div class="kv-item"><span>状态</span><span>${statusBadge(t)}</span></div>
+        <div class="kv-item"><span>权限角色</span><span class="badge ${t.role === "admin" ? "b-err" : "b-dim"}">${esc(t.role || "agent")}</span></div>
+        <div class="kv-item"><span>客户端</span><span>${clientBadge(t.client)}</span></div>
+        <div class="kv-item"><span>主机 / Agent</span><span class="mono">${esc(t.machine || "-")} | ${esc(t.agent || "-")}</span></div>
+        <div class="kv-item"><span>最近 IP / 通道</span><span class="mono small">${esc(t.last_ip || "-")} · ${esc(t.last_channel || "-")}</span></div>
+        <div class="kv-item"><span>累计请求</span><span class="mono num">${t.requests || 0} 次</span></div>
+        <div class="kv-item"><span>首次接入</span><span class="mono small">${esc(fmtTs(t.first_seen))}</span></div>
+        <div class="kv-item"><span>最后活跃</span><span class="mono small">${esc(fmtTs(t.last_seen))} (${esc(fmtAgo(t.last_seen, t.ago_sec))})</span></div>
+        <div class="kv-item"><span>最近路径</span><span class="mono small">${esc(t.last_path || "-")}</span></div>
+        <div class="kv-item"><span>防误删保护</span><span>${t.protected ? "已开启" : "未开启"}</span></div>
+      </div>
+      ${t.note ? `<div class="small muted">备注：${esc(t.note)}</div>` : ""}
+      ${t.last_ua ? `<div class="small dim mono">User-Agent: ${esc(t.last_ua)}</div>` : ""}
+      <div><div class="small muted" style="margin-bottom:4px">自定义属性</div>${attrHtml}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="snip-tabs" id="gd-snip-tabs">
+          <button type="button" data-gsnip="recommended" class="active">客户端推荐</button>
+          <button type="button" data-gsnip="mcp">MCP JSON</button>
+          <button type="button" data-gsnip="env">环境变量</button>
+          <button type="button" data-gsnip="sdk">Python SDK</button>
+          <button type="button" data-gsnip="curl">cURL</button>
+        </div>
+        <button type="button" class="btn sm" id="gd-copy">复制配置模板</button>
+      </div>
+      <pre class="code" id="gd-code"></pre>`,
+      `<button class="btn warn" id="gd-rotate">轮换并生成真密钥配置</button><button class="btn" id="gd-edit">编辑属性</button><button class="btn pri" id="gd-close">关闭</button>`
+    );
+    const renderGuideCode = () => {
+      $$("#gd-snip-tabs button").forEach(b => b.classList.toggle("active", b.dataset.gsnip === tab));
+      $("#gd-code").textContent = buildSnippet({...t, token: "<YOUR_TOKEN>"}, tab);
+    };
+    renderGuideCode();
+    $("#gd-snip-tabs").addEventListener("click", e => {
+      const b = e.target.closest("button[data-gsnip]");
+      if (!b) return;
+      tab = b.dataset.gsnip;
+      renderGuideCode();
+    });
+    $("#gd-copy").onclick = () => copyText($("#gd-code").textContent, "已复制接入配置模板");
+    $("#gd-close").onclick = closeModal;
+    $("#gd-edit").onclick = () => { closeModal(); openEditTokenModal(t.name); };
+    $("#gd-rotate").onclick = () => { closeModal(); promptRotateToken(t.name); };
+  }
+
+  function promptRotateToken(name) {
+    const tokObj = (state.allTokens || []).find(x => x.name === name) || {};
+    confirmModal(
+      "轮换访问令牌",
+      `确认重新生成「${name}」的令牌？旧令牌将立即失效，所有使用该令牌的客户端需同步更新。`,
+      "确认轮换",
+      "warn",
+      async () => {
+        const res = await api("/v1/admin/tokens", {
+          method: "POST",
+          body: {
+            name,
+            machine: tokObj.machine || "",
+            agent: tokObj.agent || "",
+            client: tokObj.client || "",
+            role: tokObj.role || "agent",
+            note: tokObj.note || "",
+            attrs: tokObj.attrs || {},
+            protected: !!tokObj.protected,
+          },
+        });
+        showSecret(res, "令牌已轮换");
+        toast(`已轮换 ${res.name}`, "ok");
+        await loadCore(false);
+      }
+    );
+  }
+
   function openEditTokenModal(tokenName) {
-    const t = (state.tokens || []).find(x => x.name === tokenName);
-    if (!t) return toast("未找到该客户端令牌", "err");
+    const t = (state.allTokens || []).find(x => x.name === tokenName);
+    if (!t) return toast("未找到该令牌", "err");
     const rawClient = String(t.client || "").trim().toLowerCase();
     let editClient = rawClient ? (CLIENT_MAP[rawClient] ? rawClient : "custom") : "";
     const initCustom = rawClient && !CLIENT_MAP[rawClient] ? rawClient : "";
+    const roleLocked = !!(t.builtin || t.is_current);
 
     const renderAttrRow = (k = "", v = "") => `
       <div class="attr-row">
@@ -1304,7 +1674,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
 
     const initAttrs = Object.entries(t.attrs || {});
     openModal(
-      `编辑客户端属性 · ${t.name}`,
+      `编辑令牌属性 · ${t.name}`,
       `<div class="edit-hint">
         <span>修改属性不会变更或吊销现有 Token，保存后立即生效</span>
         <span class="mono small">${esc(t.masked)}</span>
@@ -1326,14 +1696,21 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
           <label>Agent 标识 (agent)</label>
           <input id="et-agent" placeholder="如 hermes / codex" value="${esc(t.agent || "")}">
         </div>
+        <div class="field" style="min-width:130px">
+          <label>权限角色 (role)</label>
+          <select id="et-role" ${roleLocked ? "disabled" : ""}>
+            <option value="agent" ${t.role !== "admin" ? "selected" : ""}>agent (客户端)</option>
+            <option value="admin" ${t.role === "admin" ? "selected" : ""}>admin (管理员)</option>
+          </select>
+        </div>
       </div>
       <div class="form-row">
         <div class="field grow">
           <div class="label-row">
             <label>令牌标识名 (name)</label>
-            <button type="button" class="link-btn" id="et-sync-name">按 machine|agent 同步</button>
+            ${t.builtin ? `<span class="small dim">系统内置令牌不可重命名</span>` : `<button type="button" class="link-btn" id="et-sync-name">按 machine|agent 同步</button>`}
           </div>
-          <input id="et-name" placeholder="如 x260|hermes" value="${esc(t.name)}">
+          <input id="et-name" placeholder="如 x260|hermes" value="${esc(t.name)}" ${t.builtin ? "disabled" : ""}>
         </div>
       </div>
       <div class="field">
@@ -1343,10 +1720,10 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       <div class="protect-box">
         <div>
           <div class="pb-title">防误删保护</div>
-          <div class="pb-desc">开启后禁止在控制台直接撤销该客户端令牌，防止关键客户端误删</div>
+          <div class="pb-desc">${t.builtin ? "系统内置管理员令牌始终受保护，不可关闭" : "开启后禁止在控制台直接撤销该令牌，防止关键客户端误删"}</div>
         </div>
         <label class="switch">
-          <input type="checkbox" id="et-protected" ${t.protected ? "checked" : ""}>
+          <input type="checkbox" id="et-protected" ${t.protected ? "checked" : ""} ${t.builtin ? "disabled" : ""}>
           <span>开启保护</span>
         </label>
       </div>
@@ -1380,7 +1757,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       if (editClient === "custom") $("#et-client-custom").focus();
     });
 
-    $("#et-sync-name").addEventListener("click", () => {
+    $("#et-sync-name")?.addEventListener("click", () => {
       const m = $("#et-machine").value.trim();
       const a = $("#et-agent").value.trim();
       if (!m && !a) return toast("请先填写主机或 Agent 标识", "err");
@@ -1400,15 +1777,16 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
 
     $("#et-cancel").onclick = closeModal;
     const doSave = async () => {
-      const newName = $("#et-name").value.trim();
+      const newName = t.builtin ? t.name : $("#et-name").value.trim();
       if (!newName) return toast("令牌标识名不能为空", "err");
-      if (newName === "server" || newName === "admin") {
-        return toast("server / admin 为系统保留名称，请使用其他标识", "err");
+      if (!t.builtin && newName === "server") {
+        return toast("server 为系统内置保留名称，请使用其他标识", "err");
       }
       const machine = $("#et-machine").value.trim();
       const agent = $("#et-agent").value.trim();
       const note = $("#et-note").value.trim();
-      const isProtected = $("#et-protected").checked;
+      const isProtected = t.builtin ? true : $("#et-protected").checked;
+      const effRole = roleLocked ? (t.role || "agent") : $("#et-role").value;
       const effClient = editClient === "custom"
         ? ($("#et-client-custom").value.trim().toLowerCase() || "custom")
         : editClient;
@@ -1429,13 +1807,14 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
             machine,
             agent,
             client: effClient,
+            role: effRole,
             note,
             protected: isProtected,
             attrs,
           },
         });
         closeModal();
-        toast(`已更新 ${res.name} 的客户端属性`, "ok");
+        toast(`已更新 ${res.name} 的令牌属性`, "ok");
         await loadCore(false);
       } catch (err) {
         btn.disabled = false;
@@ -1515,9 +1894,16 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
 
   $("#btn-logout").addEventListener("click", () => {
     state.token = "";
-    localStorage.removeItem(LS_KEY);
+    persistToken("", false);
     $("#auth-input").value = "";
     showAuth();
+  });
+
+  $("#auth-eye").addEventListener("click", () => {
+    const inp = $("#auth-input");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    $("#auth-eye").textContent = show ? "隐藏" : "显示";
   });
 
   $("#auth-form").addEventListener("submit", async e => {
@@ -1529,7 +1915,7 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     state.token = val;
     try {
       await loadCore(true);
-      localStorage.setItem(LS_KEY, val);
+      persistToken(val, $("#auth-remember").checked);
       hideAuth();
       toast("登录成功", "ok");
       refreshCurrent(false);
@@ -1539,6 +1925,40 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     } finally {
       btn.disabled = false;
     }
+  });
+
+  $("#ep-bar").addEventListener("click", e => {
+    const b = e.target.closest("button[data-copy-ep]");
+    if (!b) return;
+    const k = b.dataset.copyEp;
+    const val = k === "mcp" ? $("#ep-mcp").textContent : (k === "health" ? $("#ep-health").textContent : $("#ep-base").textContent);
+    copyText(val, "已复制服务地址");
+  });
+
+  $("#btn-toggle-issue").addEventListener("click", () => {
+    const hidden = $("#issue-card").classList.toggle("hidden");
+    $("#btn-toggle-issue").textContent = hidden ? "+ 展开签发面板" : "收起签发面板";
+  });
+
+  $("#btn-issue-adv").addEventListener("click", () => {
+    const hidden = $("#issue-adv-box").classList.toggle("hidden");
+    $("#btn-issue-adv").textContent = hidden ? "高级选项 ▾" : "收起高级 ▴";
+  });
+
+  const renderIssueAttrRow = () => `
+    <div class="attr-row">
+      <input class="ia-k" placeholder="属性名，如 env / owner">
+      <input class="ia-v" placeholder="属性值，如 prod">
+      <button type="button" class="btn sm ghost ia-del" title="删除">✕</button>
+    </div>`;
+  $("#f-add-attr").addEventListener("click", () => {
+    $("#f-attrs-list").insertAdjacentHTML("beforeend", renderIssueAttrRow());
+    const rows = $$("#f-attrs-list .ia-k");
+    if (rows.length) rows[rows.length - 1].focus();
+  });
+  $("#f-attrs-list").addEventListener("click", e => {
+    const b = e.target.closest(".ia-del");
+    if (b) b.closest(".attr-row")?.remove();
   });
 
   $("#client-picker").addEventListener("click", e => {
@@ -1551,15 +1971,21 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     if (!cur || cur === prevDef || CLIENTS.some(c => c.defAgent === cur)) {
       $("#f-agent").value = CLIENT_MAP[state.selectedClient]?.defAgent || "";
     }
+    if (state.selectedClient === "admin") {
+      $("#f-role").value = "admin";
+    } else if ($("#f-role").value === "admin" && prevDef === "admin") {
+      $("#f-role").value = "agent";
+    }
     updateNamePreview();
   });
 
+  $("#f-role").addEventListener("change", updateNamePreview);
   ["#f-machine", "#f-agent", "#f-name", "#f-note", "#f-client-custom"].forEach(sel => {
     $(sel).addEventListener("input", updateNamePreview);
     $(sel).addEventListener("keydown", e => { if (e.key === "Enter") $("#btn-issue").click(); });
   });
 
-  $("#btn-issue").addEventListener("click", async () => {
+  async function submitIssue(forceRotate = false) {
     const client = state.selectedClient === "custom"
       ? ($("#f-client-custom").value.trim().toLowerCase() || "custom")
       : state.selectedClient;
@@ -1567,48 +1993,233 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
     const agent = $("#f-agent").value.trim() || (CLIENT_MAP[state.selectedClient]?.defAgent || "");
     const name = $("#f-name").value.trim();
     const note = $("#f-note").value.trim();
+    const role = $("#f-role").value || "agent";
+    const isProtected = $("#f-protected").checked;
+    const attrs = {};
+    for (const row of $$("#f-attrs-list .attr-row")) {
+      const k = row.querySelector(".ia-k")?.value.trim() || "";
+      const v = row.querySelector(".ia-v")?.value.trim() || "";
+      if (k) attrs[k] = v;
+    }
     const effName = name || (machine && agent ? `${machine}|${agent}` : agent);
     if (!effName) return toast("请填写主机 / Agent 标识或令牌名", "err");
-    if (effName === "server" || effName === "admin") {
-      return toast("server / admin 为系统保留名称，请使用其他客户端标识", "err");
+    if (effName === "server" && role !== "admin") {
+      return toast("server 为系统内置管理员令牌，不能以 agent 角色签发", "err");
     }
     const btn = $("#btn-issue");
     btn.disabled = true;
     try {
       const res = await api("/v1/admin/tokens", {
         method: "POST",
-        body: {name, machine, agent, client, role: "agent", note},
+        body: {
+          name,
+          machine,
+          agent,
+          client,
+          role,
+          note,
+          protected: isProtected,
+          attrs,
+          create_only: !forceRotate,
+        },
       });
       $("#f-name").value = "";
       $("#f-note").value = "";
       $("#f-client-custom").value = "";
+      $("#f-protected").checked = false;
+      $("#f-attrs-list").innerHTML = "";
       updateNamePreview();
-      showSecret(res, "新令牌已签发");
-      toast(`已签发 ${res.name}`, "ok");
+      showSecret(res, forceRotate ? "令牌已轮换" : "新令牌已签发");
+      toast(`${forceRotate ? "已轮换" : "已签发"} ${res.name}`, "ok");
       await loadCore(false);
     } catch (err) {
-      toast(err.message, "err");
+      if (err.status === 409 && !forceRotate) {
+        confirmModal(
+          "同名令牌已存在",
+          `令牌「${effName}」已存在，直接继续会轮换并使旧令牌立即失效。确认要轮换它的密钥吗？`,
+          "确认轮换",
+          "warn",
+          () => submitIssue(true)
+        );
+      } else {
+        toast(err.message, "err");
+      }
     } finally {
       btn.disabled = false;
     }
-  });
+  }
+  $("#btn-issue").addEventListener("click", () => submitIssue(false));
 
+  $("#secret-snip-tabs").addEventListener("click", e => {
+    const b = e.target.closest("button[data-snip]");
+    if (!b) return;
+    state.secretTab = b.dataset.snip;
+    renderSecretSnippet();
+  });
   $("#btn-copy-tok").addEventListener("click", () => { if (state.lastSecret) copyText(state.lastSecret.token, "已复制令牌"); });
-  $("#btn-copy-snip").addEventListener("click", () => { if (state.lastSecret) copyText($("#secret-snip").textContent, "已复制客户端配置"); });
+  $("#btn-copy-bearer").addEventListener("click", () => { if (state.lastSecret) copyText(`Authorization: Bearer ${state.lastSecret.token}`, "已复制 Bearer 请求头"); });
+  $("#btn-copy-snip").addEventListener("click", () => { if (state.lastSecret) copyText($("#secret-snip").textContent, "已复制当前配置"); });
+  $("#btn-dl-env").addEventListener("click", () => {
+    if (!state.lastSecret) return;
+    const text = buildSnippet(state.lastSecret, "env") + "\n";
+    const safe = String(state.lastSecret.name || "atbrains").replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `atbrains-${safe}.env`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`已下载 atbrains-${safe}.env`, "ok");
+  });
+  $("#btn-verify-tok").addEventListener("click", async () => {
+    if (!state.lastSecret) return;
+    const out = $("#secret-verify-out");
+    const btn = $("#btn-verify-tok");
+    btn.disabled = true;
+    const t0 = performance.now();
+    try {
+      const res = await fetch("/v1/memory/status", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + state.lastSecret.token,
+          "X-Atbrains-Client": state.lastSecret.client || "console-verify",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({light: true}),
+      });
+      const data = await res.json().catch(() => ({}));
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      if (res.ok && data.ok) {
+        out.className = "verify-res ok";
+        out.textContent = `验证通过 (${ms}ms) · 识别身份 ${data.name || "-"} (${data.machine || "-"} | ${data.agent || "-"} · role=${data.role || "agent"}) · 已标记在线`;
+        await loadCore(false);
+      } else {
+        out.className = "verify-res err";
+        out.textContent = `验证失败 (HTTP ${res.status}): ${data.error || "拒绝认证"}`;
+      }
+    } catch (err) {
+      out.className = "verify-res err";
+      out.textContent = `网络错误: ${err.message}`;
+    } finally {
+      out.classList.remove("hidden");
+      btn.disabled = false;
+    }
+  });
   $("#btn-close-secret").addEventListener("click", () => { state.lastSecret = null; $("#secret-panel").classList.add("hidden"); });
 
+  $("#tok-stats").addEventListener("click", e => {
+    const b = e.target.closest("button[data-kpi]");
+    if (!b) return;
+    const k = b.dataset.kpi;
+    if (k === "all") {
+      state.roleFilter = "all";
+      state.statusFilter = "all";
+      state.clientFilter = "all";
+    } else if (k === "admin") {
+      state.roleFilter = state.roleFilter === "admin" ? "all" : "admin";
+      state.statusFilter = "all";
+    } else {
+      state.statusFilter = state.statusFilter === k ? "all" : k;
+    }
+    renderTokens();
+  });
+  $("#role-seg").addEventListener("click", e => {
+    const b = e.target.closest("button[data-rf]");
+    if (!b) return;
+    state.roleFilter = b.dataset.rf;
+    renderTokens();
+  });
+  $("#status-filters").addEventListener("click", e => {
+    const b = e.target.closest("button[data-sf]");
+    if (!b) return;
+    state.statusFilter = b.dataset.sf;
+    renderTokens();
+  });
   $("#client-filters").addEventListener("click", e => {
     const b = e.target.closest("button[data-cf]");
     if (!b) return;
     state.clientFilter = b.dataset.cf;
     renderTokens();
   });
+  $("#tok-sort").addEventListener("change", e => {
+    state.tokSort = e.target.value || "default";
+    renderTokens();
+  });
   $("#tok-q").addEventListener("input", renderTokens);
+
+  $("#tok-chk-all").addEventListener("change", e => {
+    const checked = e.target.checked;
+    for (const t of getFilteredTokens()) {
+      if (t.builtin) continue;
+      if (checked) state.selectedTokens.add(t.name);
+      else state.selectedTokens.delete(t.name);
+    }
+    renderTokens();
+  });
+  $("#btn-batch-clear").addEventListener("click", () => {
+    state.selectedTokens.clear();
+    renderTokens();
+  });
+  async function runBatchProtect(flag) {
+    const names = Array.from(state.selectedTokens);
+    if (!names.length) return;
+    let ok = 0, fail = 0;
+    for (const name of names) {
+      try {
+        await api("/v1/admin/tokens", {method: "PATCH", body: {name, protected: flag}});
+        ok++;
+      } catch {
+        fail++;
+      }
+    }
+    toast(`批量${flag ? "开启" : "关闭"}保护完成：成功 ${ok}${fail ? `，失败 ${fail}` : ""}`, fail ? "err" : "ok");
+    await loadCore(false);
+  }
+  $("#btn-batch-prot-on").addEventListener("click", () => runBatchProtect(true));
+  $("#btn-batch-prot-off").addEventListener("click", () => runBatchProtect(false));
+  $("#btn-batch-revoke").addEventListener("click", () => {
+    const names = Array.from(state.selectedTokens);
+    if (!names.length) return;
+    confirmModal(
+      "批量撤销访问令牌",
+      `确认撤销已选中的 ${names.length} 个令牌？受保护或当前登录令牌会自动跳过，其余令牌将立即收到 401 拒绝。`,
+      "确认批量撤销",
+      "err",
+      async () => {
+        let ok = 0, skip = 0;
+        for (const name of names) {
+          try {
+            await api(`/v1/admin/tokens?name=${encodeURIComponent(name)}`, {method: "DELETE", body: {name}});
+            state.selectedTokens.delete(name);
+            ok++;
+          } catch {
+            skip++;
+          }
+        }
+        toast(`批量撤销完成：成功 ${ok}${skip ? `，跳过/受保护 ${skip}` : ""}`, skip && !ok ? "err" : "ok");
+        await loadCore(false);
+      }
+    );
+  });
+
+  $("#tb-tokens").addEventListener("change", e => {
+    const cb = e.target.closest("input.tok-chk");
+    if (!cb) return;
+    if (cb.checked) state.selectedTokens.add(cb.dataset.name);
+    else state.selectedTokens.delete(cb.dataset.name);
+    updateBatchBar();
+  });
 
   $("#tb-tokens").addEventListener("click", e => {
     const b = e.target.closest("button[data-act]");
     if (!b) return;
     const act = b.dataset.act;
+    if (act === "guide") {
+      openTokenGuideModal(b.dataset.name);
+      return;
+    }
     if (act === "edit") {
       openEditTokenModal(b.dataset.name);
       return;
@@ -1624,43 +2235,19 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       return;
     }
     if (act === "rotate") {
-      const name = b.dataset.name;
-      const tokObj = (state.tokens || []).find(x => x.name === name) || {};
-      confirmModal(
-        "轮换 Agent 令牌",
-        `确认重新生成「${name}」的令牌？旧令牌将立即失效，客户端需更新配置。`,
-        "确认轮换",
-        "warn",
-        async () => {
-          const res = await api("/v1/admin/tokens", {
-            method: "POST",
-            body: {
-              name,
-              machine: tokObj.machine || "",
-              agent: tokObj.agent || "",
-              client: tokObj.client || "",
-              role: "agent",
-              note: tokObj.note || "",
-              attrs: tokObj.attrs || {},
-              protected: !!tokObj.protected,
-            },
-          });
-          showSecret(res, "令牌已轮换");
-          toast(`已轮换 ${res.name}`, "ok");
-          await loadCore(false);
-        }
-      );
+      promptRotateToken(b.dataset.name);
       return;
     }
     if (act === "revoke") {
       const name = b.dataset.name;
       confirmModal(
-        "撤销 Agent 令牌",
+        "撤销访问令牌",
         `确认撤销「${name}」？撤销后该客户端的请求将立即收到 401 拒绝。`,
         "确认撤销",
         "err",
         async () => {
           await api(`/v1/admin/tokens?name=${encodeURIComponent(name)}`, {method: "DELETE", body: {name}});
+          state.selectedTokens.delete(name);
           toast(`已撤销 ${name}`, "ok");
           await loadCore(false);
         }
@@ -1807,11 +2394,11 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
       $("#search-res").innerHTML = `
         <div>
           <div class="small muted" style="margin-bottom:6px">匹配记忆 (${mems.length})</div>
-          <pre class="code">${mems.length ? mems.map(m => `#${m.id} [${m.kind || "-"}] (${m.agent || "-"}) ${m.content || ""}`).join("\n\n") : "无匹配"}</pre>
+          <pre class="code">${mems.length ? mems.map(m => esc(`#${m.id} [${m.kind || "-"}] (${m.agent || "-"}) ${m.content || ""}`)).join("\n\n") : "无匹配"}</pre>
         </div>
         <div>
           <div class="small muted" style="margin-bottom:6px">匹配轮次 (${turns.length})</div>
-          <pre class="code">${turns.length ? turns.map(t => `#${t.id} (${t.session_id || "-"}) U: ${t.user_content || t.u || ""}\nA: ${t.assistant_content || t.a || ""}`).join("\n\n") : "无匹配"}</pre>
+          <pre class="code">${turns.length ? turns.map(t => esc(`#${t.id} (${t.session_id || "-"}) U: ${t.user_content || t.u || ""}\nA: ${t.assistant_content || t.a || ""}`)).join("\n\n") : "无匹配"}</pre>
         </div>
       `;
     } catch (err) {
@@ -1861,17 +2448,24 @@ pre.code{margin:0;background:var(--code-bg);color:var(--code-fg);border-radius:v
 
   $("#modal-close").addEventListener("click", closeModal);
   $("#modal-overlay").addEventListener("click", e => { if (e.target === $("#modal-overlay")) closeModal(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeModal();
+    if (e.key === "/" && state.tab === "tokens" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "")) {
+      e.preventDefault();
+      $("#tok-q").focus();
+    }
+  });
 
+  renderEndpoints();
   renderClientPicker();
   $("#f-agent").value = CLIENT_MAP[state.selectedClient].defAgent;
   updateNamePreview();
   setupAuto();
-  const urlTok = new URLSearchParams(location.search).get("token");
-  if (urlTok && urlTok.trim()) {
-    state.token = urlTok.trim();
-    localStorage.setItem(LS_KEY, state.token);
-    history.replaceState(null, "", location.pathname + location.hash);
+  // 禁止通过 URL ?token= 自动登录（防止口令进入浏览器历史与访问日志）；若 URL 意外带了 token 参数立即抹除
+  if (new URLSearchParams(location.search).has("token")) {
+    const u = new URL(location.href);
+    u.searchParams.delete("token");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
   }
   if (state.token) {
     refreshCurrent(true);

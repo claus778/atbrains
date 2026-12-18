@@ -177,11 +177,14 @@ class TokenStore:
             return out
         return None
 
-    def _read_raw(self) -> dict[str, Any]:
+    def _read_raw(self, *, locked: bool = False) -> dict[str, Any]:
         p = self.path
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
         except FileNotFoundError:
+            if not locked:
+                with self._file_lock():
+                    return self._read_raw(locked=True)
             data: dict[str, Any] = {"server": secrets.token_urlsafe(32)}
             self._write_raw(data)
             return data
@@ -193,12 +196,19 @@ class TokenStore:
         p = self.path
         p.parent.mkdir(parents=True, exist_ok=True)
         blob = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        tmp = p.with_name(p.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(blob)
-        os.replace(tmp, p)
-        os.chmod(p, 0o600)
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(blob)
+            os.replace(tmp, p)
+            os.chmod(p, 0o600)
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def _load_cache_locked(self) -> tuple[dict[str, dict[str, Any]], dict[bytes, str]]:
         p = self.path
@@ -262,6 +272,7 @@ class TokenStore:
         note: Optional[str] = None,
         attrs: Optional[dict[str, Any]] = None,
         protected: Optional[bool] = None,
+        create_only: bool = False,
     ) -> str:
         key = str(name or "").strip()
         if not key:
@@ -269,7 +280,9 @@ class TokenStore:
         tok = secrets.token_urlsafe(32)
         is_builtin = key in BUILTIN_ADMIN_NAMES
         with self._lock, self._file_lock():
-            raw = self._read_raw()
+            raw = self._read_raw(locked=True)
+            if create_only and key in raw:
+                raise FileExistsError(f"令牌「{key}」已存在；如需更换密钥请使用轮换")
             prev = self._normalize_entry(key, raw[key]) if key in raw else None
             eff_note = str(note).strip()[:200] if note is not None else (str(prev.get("note") or "") if prev else "")
             eff_attrs = (
@@ -321,7 +334,7 @@ class TokenStore:
         if not key:
             raise ValueError("令牌名称不能为空")
         with self._lock, self._file_lock():
-            raw = self._read_raw()
+            raw = self._read_raw(locked=True)
             if key not in raw:
                 raise KeyError(f"令牌不存在: {key}")
             cur = self._normalize_entry(key, raw[key])
@@ -404,7 +417,7 @@ class TokenStore:
     def remove(self, name: str, *, allow_protected: bool = False) -> bool:
         key = str(name or "").strip()
         with self._lock, self._file_lock():
-            raw = self._read_raw()
+            raw = self._read_raw(locked=True)
             if key not in raw:
                 return False
             cur = self._normalize_entry(key, raw[key])

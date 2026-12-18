@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,9 +25,20 @@ from atbrains_server import __version__
 from atbrains_server.config import resolve_server_http_config
 from atbrains_server.mcp import AtbrainsMCP
 from atbrains_server.service import BadRequest, MemoryService
+from atbrains_server.tokens import header_value
 
 HERE = Path(__file__).resolve().parent
 CONSOLE_HTML = HERE / "console" / "index.html"
+_CONSOLE_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 class _PayloadTooLarge(ValueError):
@@ -44,27 +56,31 @@ def jdump(obj: Any) -> bytes:
 
 
 class ConsoleTokenStore:
-    """控制台访问口令管理器（按 mtime 缓存，权限 600）。"""
+    """控制台访问口令管理器（线程安全 + 按 mtime 缓存，权限 600）。"""
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._lock = threading.Lock()
         self._cache: Optional[tuple[int, str]] = None
 
     def get(self) -> str:
-        try:
-            st = self.path.stat()
-        except OSError:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(secrets.token_urlsafe(24))
-            os.chmod(self.path, 0o600)
-            st = self.path.stat()
-        if self._cache is not None and self._cache[0] == st.st_mtime_ns:
-            return self._cache[1]
-        value = self.path.read_text(encoding="utf-8").strip()
-        self._cache = (st.st_mtime_ns, value)
-        return value
+        with self._lock:
+            try:
+                st = self.path.stat()
+            except OSError:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(secrets.token_urlsafe(24))
+                os.replace(tmp, self.path)
+                os.chmod(self.path, 0o600)
+                st = self.path.stat()
+            if self._cache is not None and self._cache[0] == st.st_mtime_ns:
+                return self._cache[1]
+            value = self.path.read_text(encoding="utf-8").strip()
+            self._cache = (st.st_mtime_ns, value)
+            return value
 
 
 class ServerRuntime:
@@ -91,21 +107,44 @@ class ServerRuntime:
         )
         self.mcp = AtbrainsMCP(self.service)
         self.max_body_bytes = max(1024, int(self.service.base_cfg.get("max_body_bytes") or 33554432))
+        self.socket_timeout = max(5.0, float(self.service.base_cfg.get("http_socket_timeout") or 30))
         self.access_log_path = access_log if access_log is not None else str(http_cfg["access_log"])
+        self._log_lock = threading.Lock()
         self._log_fh = None
 
     def log_access(self, client_addr: str, fmt: str, args: tuple) -> None:
         if self.access_log_path == "-":
             return
-        try:
-            line = f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {client_addr} {fmt % args}\n"
-            if self._log_fh is None:
-                p = Path(self.access_log_path)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                self._log_fh = open(p, "a", encoding="utf-8", buffering=1)
-            self._log_fh.write(line)
-        except Exception:  # noqa: BLE001
-            self._log_fh = None
+        line = f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {client_addr} {fmt % args}\n"
+        with self._log_lock:
+            try:
+                if self._log_fh is None:
+                    p = Path(self.access_log_path)
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    self._log_fh = open(p, "a", encoding="utf-8", buffering=1)
+                self._log_fh.write(line)
+            except Exception:  # noqa: BLE001
+                if self._log_fh is not None:
+                    try:
+                        self._log_fh.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._log_fh = None
+
+    def close(self) -> None:
+        with self._log_lock:
+            if self._log_fh is not None:
+                try:
+                    self._log_fh.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._log_fh = None
+        eng = getattr(self.service, "_engine", None)
+        if eng is not None and hasattr(eng, "close"):
+            try:
+                eng.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def make_handler(runtime: ServerRuntime):
@@ -114,6 +153,14 @@ def make_handler(runtime: ServerRuntime):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"atbrains-server/{__version__}"
         protocol_version = "HTTP/1.1"
+        timeout = runtime.socket_timeout
+
+        def setup(self):
+            super().setup()
+            try:
+                self.connection.settimeout(runtime.socket_timeout)
+            except OSError:
+                pass
 
         def log_message(self, fmt, *args):
             runtime.log_access(self.address_string(), fmt, args)
@@ -121,7 +168,7 @@ def make_handler(runtime: ServerRuntime):
         def handle_one_request(self):
             try:
                 super().handle_one_request()
-            except (ConnectionResetError, BrokenPipeError):
+            except (ConnectionResetError, BrokenPipeError, TimeoutError):
                 self.close_connection = True
 
         def _send(
@@ -135,6 +182,11 @@ def make_handler(runtime: ServerRuntime):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if ctype.startswith("text/html"):
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", _CONSOLE_CSP)
             for k, v in (extra_headers or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -144,7 +196,43 @@ def make_handler(runtime: ServerRuntime):
                 except BrokenPipeError:
                     pass
 
+        def _read_chunked_body(self) -> str:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                line = self.rfile.readline(1024)
+                if not line:
+                    raise BadRequest("unexpected EOF in chunked body")
+                size_str = line.split(b";", 1)[0].strip()
+                try:
+                    size = int(size_str, 16)
+                except ValueError:
+                    raise BadRequest("invalid chunk size") from None
+                if size < 0:
+                    raise BadRequest("negative chunk size")
+                if size == 0:
+                    # 读掉可选 trailer 直到空行
+                    while True:
+                        trailer = self.rfile.readline(4096)
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                total += size
+                if total > runtime.max_body_bytes:
+                    raise _PayloadTooLarge(f"request body exceeds {runtime.max_body_bytes} bytes")
+                data = self.rfile.read(size)
+                if len(data) != size:
+                    raise BadRequest("truncated chunk payload")
+                chunks.append(data)
+                crlf = self.rfile.readline(4)
+                if crlf not in (b"\r\n", b"\n"):
+                    raise BadRequest("malformed chunk terminator")
+            return b"".join(chunks).decode("utf-8", "replace")
+
         def _read_raw_body(self) -> str:
+            te = str(self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                return self._read_chunked_body()
             raw_len = self.headers.get("Content-Length")
             if raw_len is None or not str(raw_len).strip():
                 return ""
@@ -226,20 +314,10 @@ def make_handler(runtime: ServerRuntime):
                     "jsonrpc": "2.0", "id": None,
                     "error": {"code": -32700, "message": "parse error"},
                 }))
-            code, obj, extra = runtime.mcp.handle(ident, payload)
+            incoming_sid = header_value(headers, "Mcp-Session-Id").strip()
+            code, obj, extra = runtime.mcp.handle(ident, payload, session_id=incoming_sid or None)
             body = b"" if obj is None else jdump(obj)
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for k, v in (extra or {}).items():
-                self.send_header(k, v)
-            self.end_headers()
-            if body:
-                try:
-                    self.wfile.write(body)
-                except BrokenPipeError:
-                    pass
+            return self._send(code, body, extra_headers=extra)
 
         def do_GET(self):
             u = urlparse(self.path)
@@ -285,6 +363,16 @@ def make_handler(runtime: ServerRuntime):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path == "/mcp":
+                headers = dict(self.headers.items())
+                if runtime.service.authorize_identity(headers, channel="mcp") is None:
+                    return self._send(
+                        401,
+                        jdump({
+                            "jsonrpc": "2.0", "id": None,
+                            "error": {"code": -32001, "message": "unauthorized"},
+                        }),
+                        extra_headers={"WWW-Authenticate": 'Bearer realm="atbrains"'},
+                    )
                 return self._send(200, b"", "text/plain")
             if u.path.startswith("/v1/"):
                 return self._v1("DELETE", q, read_body=True)
@@ -333,6 +421,7 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+        runtime.close()
 
 
 if __name__ == "__main__":

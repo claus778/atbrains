@@ -19,12 +19,17 @@ _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 def _is_private_host(host: str) -> bool:
     host = str(host or "").strip().strip("[]").lower()
+    if not host:
+        return False
     if host in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+        return True
+    # Docker Compose 等内网单段服务名（如 qdrant / mariadb / redis）与 .local / .internal
+    if ("." not in host and ":" not in host) or host.endswith((".local", ".internal")):
         return True
     parts = host.split(".")
     if len(parts) == 4 and all(p.isdigit() for p in parts):
         a, b = int(parts[0]), int(parts[1])
-        if a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31):
+        if a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31) or (a == 169 and b == 254):
             return True
     return False
 
@@ -33,13 +38,13 @@ class NetMixin:
     """出站 HTTP：私网直连与向量服务凭据。"""
 
     def _vector_secrets(self) -> dict[str, str]:
-        """向量层凭据：优先 cfg/环境变量（qdrant_api_key / embed_api_key），回落 Qdrant yaml。"""
+        """向量层凭据：qdrant_api_key 可回落 Qdrant yaml；embed_api_key 绝不复用 Qdrant 密钥。"""
         now = time.time()
         if self._vsec is not None and now - self._vsec_ts < 300:
             return self._vsec
         qkey = str(self.cfg.get("qdrant_api_key") or "").strip()
         ekey = str(self.cfg.get("embed_api_key") or "").strip()
-        if not (qkey and ekey):
+        if not qkey:
             raw_path = str(self.cfg.get("qdrant_config_file") or "").strip()
             candidates = [Path(raw_path).expanduser()] if raw_path else list(default_qdrant_config_candidates())
             yaml_key = ""
@@ -67,7 +72,6 @@ class NetMixin:
                 if yaml_key:
                     break
             qkey = qkey or yaml_key
-            ekey = ekey or yaml_key
         out: dict[str, str] = {}
         if qkey:
             out["qdrant"] = qkey

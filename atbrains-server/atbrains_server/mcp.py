@@ -84,8 +84,16 @@ class AtbrainsMCP:
         agent = str(who or "default").strip().lower() or "default"
         return agent, self.service.store_for("", agent=agent)
 
-    def handle(self, who: Any, payload: Any) -> tuple[int, Any, dict[str, str]]:
-        headers = {"Mcp-Session-Id": uuid.uuid4().hex}
+    def handle(self, who: Any, payload: Any, *, session_id: Optional[str] = None) -> tuple[int, Any, dict[str, str]]:
+        incoming_sid = str(session_id or "").strip()[:128]
+        is_init = (
+            (isinstance(payload, dict) and str(payload.get("method") or "") == "initialize")
+            or (isinstance(payload, list) and any(
+                isinstance(it, dict) and str(it.get("method") or "") == "initialize" for it in payload
+            ))
+        )
+        eff_sid = (uuid.uuid4().hex if (is_init or not incoming_sid) else incoming_sid)
+        headers = {"Mcp-Session-Id": eff_sid}
         if isinstance(payload, list):
             out = []
             for item in payload:

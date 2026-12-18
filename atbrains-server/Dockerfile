@@ -11,7 +11,11 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
         pip install --no-cache-dir -i "$PIP_INDEX_URL" .; \
     else \
         pip install --no-cache-dir .; \
-    fi
+    fi \
+    && addgroup --system --gid 10001 atbrains \
+    && adduser --system --uid 10001 --ingroup atbrains --home /data --no-create-home atbrains \
+    && mkdir -p /data \
+    && chown -R atbrains:atbrains /app /data
 
 ENV ATBRAINS_HOST=0.0.0.0 \
     ATBRAINS_PORT=8787 \
@@ -19,6 +23,7 @@ ENV ATBRAINS_HOST=0.0.0.0 \
     ATBRAINS_AUTO_MIGRATE=1 \
     ATBRAINS_BACKGROUND_WORKERS=1
 
+USER atbrains
 VOLUME ["/data"]
 EXPOSE 8787
 
